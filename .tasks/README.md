@@ -38,8 +38,6 @@
 |[CH-06](active/CH-06.md)|캐릭터 이미지 생성 파트 신설|캐릭터 관리|미구현|
 |[CH-08](active/CH-08.md)|캐릭터 이미지 업로드|캐릭터 관리|미구현|
 |[MM-07](active/MM-07.md)|결과 저장 (이미지)|Manual Mode|미구현|
-|[PP-01](active/PP-01.md)|PPT 콘텐츠 생성|PPT Generator|진행 중|
-|[PP-02](active/PP-02.md)|PPT 조립 (TypeScript 포팅)|PPT Generator|진행 중|
 
 ## 🟢 나중에 (backlog)
 
@@ -64,6 +62,8 @@
 |티켓|제목|카테고리|
 |-|-|-|
 |[MM-16](done/MM-16.md)|프롬프트 파일 분리|Manual Mode|
+|[PP-01](done/PP-01.md)|PPT 콘텐츠 생성|PPT Generator|
+|[PP-02](done/PP-02.md)|PPT 조립 (TypeScript 포팅)|PPT Generator|
 
 ## ⏸ 보류 (hold)
 
