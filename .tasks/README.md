@@ -64,6 +64,7 @@
 |[MM-16](done/MM-16.md)|프롬프트 파일 분리|Manual Mode|
 |[PP-01](done/PP-01.md)|PPT 콘텐츠 생성|PPT Generator|
 |[PP-02](done/PP-02.md)|PPT 조립 (TypeScript 포팅)|PPT Generator|
+|[AI-01](done/AI-01.md)|Gemini SDK 마이그레이션 (전체 API 호출 장애 수정)|AI 연동|
 
 ## ⏸ 보류 (hold)
 
