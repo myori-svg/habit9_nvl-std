@@ -2,6 +2,7 @@
 import {
   Check,
   Download,
+  FileOutput,
   Image,
   RefreshCw,
   Sparkles,
@@ -24,8 +25,10 @@ export default function WorkPanel({ novel }: Props) {
   const [selectedCharIds, setSelectedCharIds] = useState<string[]>([]);
   const [generating, setGenerating] = useState(false);
   const [generatingDQ, setGeneratingDQ] = useState(false);
+  const [exportingPpt, setExportingPpt] = useState(false);
   const [error, setError] = useState('');
   const [dqError, setDqError] = useState('');
+  const [exportError, setExportError] = useState('');
 
   const selectedPart = novel.parts.find((p) => p.id === selectedPartId);
   const selectedDQ = selectedPart?.discussionQuestions.find(
@@ -113,6 +116,41 @@ export default function WorkPanel({ novel }: Props) {
       setError(String(e));
     } finally {
       setGenerating(false);
+    }
+  };
+
+  const exportDqToPpt = async () => {
+    if (!selectedDQ || !selectedPart) return;
+    setExportingPpt(true);
+    setExportError('');
+
+    try {
+      const res = await fetch('/api/export-ppt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'dq',
+          text: selectedDQ.text,
+          filename: `${novel.title}-${selectedPart.label}-DQ.pptx`,
+        }),
+      });
+
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error ?? `내보내기 실패 (${res.status})`);
+      }
+
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${novel.title}-${selectedPart.label}-DQ.pptx`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setExportError(String(e));
+    } finally {
+      setExportingPpt(false);
     }
   };
 
@@ -374,6 +412,55 @@ export default function WorkPanel({ novel }: Props) {
               >
                 {selectedDQ.compositionPrompt}
               </p>
+              <div
+                style={{
+                  marginTop: 14,
+                  paddingTop: 14,
+                  borderTop: '1px solid var(--border)',
+                }}
+              >
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={exportDqToPpt}
+                  disabled={exportingPpt}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    fontSize: 12,
+                    padding: '7px 14px',
+                  }}
+                >
+                  {exportingPpt ? (
+                    <>
+                      <RefreshCw
+                        size={12}
+                        style={{ animation: 'spin 1s linear infinite' }}
+                      />
+                      내보내는 중…
+                    </>
+                  ) : (
+                    <>
+                      <FileOutput size={12} /> 이 DQ를 PPT로 내보내기
+                    </>
+                  )}
+                </button>
+                {exportError && (
+                  <div
+                    style={{
+                      marginTop: 8,
+                      padding: '8px 12px',
+                      background: '#fff5f5',
+                      border: '1px solid #fcc',
+                      fontSize: 11,
+                      color: 'var(--crimson)',
+                    }}
+                  >
+                    {exportError}
+                  </div>
+                )}
+              </div>
             </div>
 
             {error && (

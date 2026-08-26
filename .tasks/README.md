@@ -38,6 +38,8 @@
 |[CH-06](active/CH-06.md)|캐릭터 이미지 생성 파트 신설|캐릭터 관리|미구현|
 |[CH-08](active/CH-08.md)|캐릭터 이미지 업로드|캐릭터 관리|미구현|
 |[MM-07](active/MM-07.md)|결과 저장 (이미지)|Manual Mode|미구현|
+|[PP-01](active/PP-01.md)|PPT 콘텐츠 생성|PPT Generator|진행 중|
+|[PP-02](active/PP-02.md)|PPT 조립 (TypeScript 포팅)|PPT Generator|진행 중|
 
 ## 🟢 나중에 (backlog)
 
@@ -55,8 +57,6 @@
 |[UX-02](backlog/UX-02.md)|새로고침 경고 모달|공통 UX|
 |[UX-04](backlog/UX-04.md)|API 키 저장 보안|공통 UX|
 |[GR-01](backlog/GR-01.md)|Grammar Studio 기획|Grammar Studio|
-|[PP-01](backlog/PP-01.md)|PPT 콘텐츠 생성|PPT Generator|
-|[PP-02](backlog/PP-02.md)|PPT 조립 (PPTX Skill API)|PPT Generator|
 |[PP-03](backlog/PP-03.md)|PPT 마무리 편집|PPT Generator|
 
 ## ✅ 완료 (done)
