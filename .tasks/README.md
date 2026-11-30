@@ -50,8 +50,11 @@
 |[MM-19](backlog/MM-19.md)|프롬프트 버전 관리|Manual Mode|
 |[CH-04](backlog/CH-04.md)|중복 등록 방지|캐릭터 관리|
 |[CH-05](backlog/CH-05.md)|캐릭터 프롬프트 subtab 재배치|캐릭터 관리|
+|[CH-10](backlog/CH-10.md)|캐릭터 자동 생성 다운로드를 일괄/선택 방식으로 변경|캐릭터 관리|
+|[CH-11](backlog/CH-11.md)|캐릭터 자동 생성 목록에 전체 선택/해제 기능 추가|캐릭터 관리|
 |[SA-04](backlog/SA-04.md)|이미지 export|저장·아카이브|
 |[AR-01](backlog/AR-01.md)|Archive 탭 구현|저장·아카이브|
+|[AM-07](backlog/AM-07.md)|자동 모드 장면 이미지 여러 장 생성 시 참고 이미지 누락 의심|Auto Mode|
 |[UX-02](backlog/UX-02.md)|새로고침 경고 모달|공통 UX|
 |[UX-04](backlog/UX-04.md)|API 키 저장 보안|공통 UX|
 |[PP-01](backlog/PP-01.md)|PPT 콘텐츠 생성|PPT Generator|
@@ -82,7 +85,6 @@
 |-|-|-|-|
 |[UX-03](hold/UX-03.md)|사용자 인증|공통 UX|현재 공유 DB 단일 접근 구조|
 |[UX-05](hold/UX-05.md)|Google Drive 연동|공통 UX|-|
-|[MM-19](hold/MM-19.md)|프롬프트 버전 관리|Manual Mode|저장 정책 결정 후|
 
 
 
