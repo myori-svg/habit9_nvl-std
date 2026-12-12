@@ -20,9 +20,7 @@ import {
 interface Props {
   novel: Novel;
   charSubStep: 'extract' | 'info' | 'prompt' | 'image';
-  setCharSubStep: React.Dispatch<
-    React.SetStateAction<'extract' | 'info' | 'prompt' | 'image'>
-  >;
+  setCharSubStep: (next: 'extract' | 'info' | 'prompt' | 'image') => void;
   charExtractInput: string;
   setCharExtractInput: React.Dispatch<React.SetStateAction<string>>;
   extractedChars: string[];

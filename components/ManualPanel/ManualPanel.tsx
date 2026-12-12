@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Novel } from '@/types';
 import CharInfoStep from './CharInfoStep';
 import CompositionStep from './CompositionStep';
@@ -28,6 +28,34 @@ const STEPS = [
   },
 ] as const;
 
+type CharSubStep = 'extract' | 'info' | 'prompt' | 'image';
+const CHAR_SUB_STEPS: CharSubStep[] = ['extract', 'info', 'prompt', 'image'];
+
+// URL ?step=, ?sub= 값을 읽는다. 유효하지 않으면 null.
+function readStepsFromUrl(): {
+  step: ActiveStep | null;
+  sub: CharSubStep | null;
+} {
+  const q = new URLSearchParams(window.location.search);
+  const step = q.get('step');
+  const sub = q.get('sub');
+  return {
+    step: STEPS.find((s) => s.id === step)?.id ?? null,
+    sub: CHAR_SUB_STEPS.find((v) => v === sub) ?? null,
+  };
+}
+
+// 값이 null이면 파라미터를 지운다. push=false면 히스토리를 쌓지 않는다.
+function writeUrlParams(params: Record<string, string | null>, push: boolean) {
+  const url = new URL(window.location.href);
+  for (const [k, v] of Object.entries(params)) {
+    if (v === null) url.searchParams.delete(k);
+    else url.searchParams.set(k, v);
+  }
+  if (push) window.history.pushState(null, '', url);
+  else window.history.replaceState(null, '', url);
+}
+
 interface Props {
   novel: Novel;
 }
@@ -44,9 +72,7 @@ export default function ManualPanel({ novel }: Props) {
   const [compCustomDQ, setCompCustomDQ] = useState('');
 
   // Step 0
-  const [charSubStep, setCharSubStep] = useState<
-    'extract' | 'info' | 'prompt' | 'image'
-  >('extract');
+  const [charSubStep, setCharSubStepState] = useState<CharSubStep>('extract');
   const [charExtractInput, setCharExtractInput] = useState('');
   const [extractedChars, setExtractedChars] = useState<string[]>([]);
   const [charInfoNames, setCharInfoNames] = useState<string[]>([]);
@@ -70,14 +96,42 @@ export default function ManualPanel({ novel }: Props) {
   const [sceneComposition, setSceneComposition] = useState('');
   const [sceneCharIds, setSceneCharIds] = useState<string[]>([]);
 
+  const changeStep = (next: ActiveStep) => {
+    setActiveStep(next);
+    writeUrlParams({ step: next, sub: null }, true);
+  };
+
+  const setCharSubStep = (next: CharSubStep) => {
+    setCharSubStepState(next);
+    writeUrlParams({ step: 'char-info', sub: next }, true);
+  };
+
+  // 마운트 시 + 뒤로가기/앞으로가기 시 URL → 상태
+  useEffect(() => {
+    const sync = () => {
+      const { step, sub } = readStepsFromUrl();
+      setActiveStep(step ?? STEPS[0].id);
+      setCharSubStepState(sub ?? 'extract');
+    };
+    sync();
+    window.addEventListener('popstate', sync);
+    return () => window.removeEventListener('popstate', sync);
+  }, []);
+
+  // 소설을 바꾸면 처음 단계로 되돌린다 (최초 마운트에서는 URL 값을 유지)
+  const prevNovelId = useRef(novel.id);
   // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally resets only on novel switch
   useEffect(() => {
-    setActiveStep(STEPS[0].id);
+    if (prevNovelId.current !== novel.id) {
+      prevNovelId.current = novel.id;
+      setActiveStep(STEPS[0].id);
+      setCharSubStepState('extract');
+      writeUrlParams({ step: null, sub: null }, false);
+    }
     setDqChapters([]);
     setDqCustomSummary('');
     setCompPartId(novel.parts[0]?.id ?? '');
     setCompCustomDQ('');
-    setCharSubStep('extract');
     setCharExtractInput('');
     setExtractedChars([]);
     setCharInfoNames([]);
@@ -123,7 +177,7 @@ export default function ManualPanel({ novel }: Props) {
           <button
             type="button"
             key={step.id}
-            onClick={() => setActiveStep(step.id as ActiveStep)}
+            onClick={() => changeStep(step.id as ActiveStep)}
             style={{
               padding: '8px 14px',
               cursor: 'pointer',
