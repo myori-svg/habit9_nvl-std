@@ -57,7 +57,8 @@ export default function Home() {
     label: 'Grammar',
   };
   const TABS = novel ? [...NOVEL_TABS, GRAMMAR_TAB] : [GRAMMAR_TAB];
-  const activeTab: Tab = TABS.some((t) => t.id === tab) ? tab : 'grammar';
+  // 소설이 없을 때 Grammar가 아닌 탭이면 아래 main에서 EmptyState를 보여준다.
+  const activeTab: Tab = tab;
 
   return (
     <div style={{ display: 'flex', height: '100vh', overflow: 'hidden' }}>
