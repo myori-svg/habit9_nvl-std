@@ -1,6 +1,7 @@
 'use client';
 import { BookOpen, Plus, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
+import ConfirmModal from '@/components/ConfirmModal';
 import { useStore } from '@/lib/store';
 
 interface Props {
@@ -13,6 +14,10 @@ export default function Sidebar({ open, onNavigate }: Props) {
     useStore();
   const [showAdd, setShowAdd] = useState(false);
   const [title, setTitle] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<{
+    id: string;
+    title: string;
+  } | null>(null);
 
   const handleAdd = () => {
     if (!title.trim()) return;
@@ -174,9 +179,7 @@ export default function Sidebar({ open, onNavigate }: Props) {
               padding: '8px 10px',
               cursor: 'pointer',
               background:
-                activeNovelId === novel.id
-                  ? 'var(--gold-tint)'
-                  : 'transparent',
+                activeNovelId === novel.id ? 'var(--gold-tint)' : 'transparent',
               borderLeft:
                 activeNovelId === novel.id
                   ? '2px solid var(--gold)'
@@ -216,7 +219,7 @@ export default function Sidebar({ open, onNavigate }: Props) {
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  deleteNovel(novel.id);
+                  setDeleteTarget({ id: novel.id, title: novel.title });
                 }}
                 style={{
                   background: 'none',
@@ -246,6 +249,25 @@ export default function Sidebar({ open, onNavigate }: Props) {
           </p>
         )}
       </div>
+      {deleteTarget && (
+        <ConfirmModal
+          title="소설 삭제"
+          danger
+          confirmLabel="삭제"
+          message={
+            <>
+              <strong>{deleteTarget.title}</strong> 프로젝트를 삭제할까요?
+              <br />
+              파트, 캐릭터 등 모든 데이터가 함께 삭제되며 되돌릴 수 없어요.
+            </>
+          }
+          onCancel={() => setDeleteTarget(null)}
+          onConfirm={() => {
+            deleteNovel(deleteTarget.id);
+            setDeleteTarget(null);
+          }}
+        />
+      )}
     </aside>
   );
 }
