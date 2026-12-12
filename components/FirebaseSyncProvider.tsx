@@ -10,6 +10,7 @@ export default function FirebaseSyncProvider({
   const { startSync, stopSync } = useStore();
 
   useEffect(() => {
+    useStore.persist.rehydrate();
     startSync();
     return () => stopSync();
   }, [startSync, stopSync]);

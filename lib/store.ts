@@ -393,6 +393,9 @@ export const useStore = create<AppStore>()(
     }),
     {
       name: 'novel-studio-v2',
+      // SSR 렌더와 첫 클라이언트 렌더를 맞추기 위해 localStorage 복원은 마운트 후에 한다.
+      // (FirebaseSyncProvider에서 rehydrate 호출)
+      skipHydration: true,
       partialize: (state) => ({
         activeNovelId: state.activeNovelId,
         history: state.history.map((h) => ({ ...h, imageBase64: undefined })),
