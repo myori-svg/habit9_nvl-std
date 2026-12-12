@@ -29,7 +29,7 @@ const tileButtonStyle = {
   width: 18,
   height: 18,
   borderRadius: '50%',
-  background: 'rgba(26,20,16,0.7)',
+  background: 'var(--overlay-strong)',
   border: 'none',
   cursor: 'pointer',
   display: 'flex',
@@ -221,7 +221,7 @@ export function StyleReferenceCallout({ novel }: { novel: Novel }) {
         gap: 12,
         padding: '14px 16px',
         marginBottom: 16,
-        background: 'rgba(201,168,76,0.1)',
+        background: 'var(--gold-tint-weak)',
       }}
     >
       <Palette

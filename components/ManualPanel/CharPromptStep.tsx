@@ -161,12 +161,10 @@ export default function CharPromptStep({
           <div style={{ display: 'flex', gap: 8 }}>
             <button
               type="button"
-              className="btn-primary"
+              className="btn-primary btn-sm"
               onClick={handleAutoGenerate}
               disabled={autoRunning || selectedChars.length === 0}
               style={{
-                fontSize: 12,
-                padding: '7px 16px',
                 display: 'flex',
                 alignItems: 'center',
                 gap: 6,
@@ -182,11 +180,9 @@ export default function CharPromptStep({
             {autoRunning && (
               <button
                 type="button"
-                className="btn-ghost"
+                className="btn-ghost btn-sm"
                 onClick={handleStop}
                 style={{
-                  fontSize: 12,
-                  padding: '7px 16px',
                   display: 'flex',
                   alignItems: 'center',
                   gap: 6,

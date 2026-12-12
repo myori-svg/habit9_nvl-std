@@ -238,12 +238,10 @@ export default function CharImageStep({
           <div style={{ display: 'flex', gap: 8 }}>
             <button
               type="button"
-              className="btn-primary"
+              className="btn-primary btn-sm"
               onClick={handleAutoGenerate}
               disabled={autoRunning || selectedChars.length === 0}
               style={{
-                fontSize: 12,
-                padding: '7px 16px',
                 display: 'flex',
                 alignItems: 'center',
                 gap: 6,
@@ -259,11 +257,9 @@ export default function CharImageStep({
             {autoRunning && (
               <button
                 type="button"
-                className="btn-ghost"
+                className="btn-ghost btn-sm"
                 onClick={handleStop}
                 style={{
-                  fontSize: 12,
-                  padding: '7px 16px',
                   display: 'flex',
                   alignItems: 'center',
                   gap: 6,
@@ -399,28 +395,17 @@ export default function CharImageStep({
       />
 
       {uploadError && (
-        <div
-          style={{
-            marginBottom: 8,
-            padding: '8px 12px',
-            background: '#fff5f5',
-            border: '1px solid #fcc',
-            fontSize: 12,
-            color: 'var(--crimson)',
-          }}
-        >
+        <div className="alert-error" style={{ marginBottom: 8 }}>
           {uploadError}
         </div>
       )}
 
       <button
         type="button"
-        className="btn-primary"
+        className="btn-primary btn-sm"
         onClick={handleImageUpload}
         disabled={!imageFile || uploading || novel.characters.length === 0}
         style={{
-          fontSize: 12,
-          padding: '7px 16px',
           display: 'flex',
           alignItems: 'center',
           gap: 6,

@@ -15,6 +15,16 @@
   --cream: #faf7f0;
   --border: #d4c9b0;
   --shadow: rgba(26, 20, 16, 0.12);
+
+  /* 상태·강조 색 */
+  --danger-bg: #fff5f5;
+  --danger-border: #fcc;
+  --gold-tint-weak: rgba(201, 168, 76, 0.1);
+  --gold-tint: rgba(201, 168, 76, 0.15);
+  --gold-border: rgba(201, 168, 76, 0.3);
+  --sage-tint: rgba(74, 103, 65, 0.1);
+  --overlay: rgba(26, 20, 16, 0.5);
+  --overlay-strong: rgba(26, 20, 16, 0.7);
 }
 
 * {
@@ -139,6 +149,12 @@ h3,
   color: var(--ink);
 }
 
+/* 크기 변형: .btn-* 정의보다 뒤에 둬야 padding이 덮어쓴다 */
+.btn-sm {
+  font-size: 12px;
+  padding: 7px 16px;
+}
+
 /* 눌림 피드백: 모든 버튼 공통 (인라인 스타일 버튼 포함).
    배경색이 인라인으로 지정돼 있어도 먹도록 filter로 색을 어둡게 한다. */
 button {
@@ -193,6 +209,26 @@ button:focus-visible {
 }
 .input-field:focus {
   border-color: var(--gold);
+}
+
+.alert-error {
+  padding: 8px 12px;
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--crimson);
+}
+
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: var(--overlay);
+  backdrop-filter: blur(2px);
 }
 
 .loading-shimmer {

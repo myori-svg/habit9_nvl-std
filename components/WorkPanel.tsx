@@ -545,16 +545,7 @@ export default function WorkPanel({ novel }: Props) {
               </p>
             )}
             {errorMessage && (
-              <div
-                style={{
-                  marginTop: 10,
-                  padding: '8px 12px',
-                  background: '#fff5f5',
-                  border: '1px solid #fcc',
-                  fontSize: 11,
-                  color: 'var(--crimson)',
-                }}
-              >
+              <div className="alert-error" style={{ marginTop: 10 }}>
                 {errorMessage}
               </div>
             )}
@@ -757,7 +748,7 @@ function SceneSlotCard({
             width: '100%',
             aspectRatio: '16/9',
             border: '1px dashed var(--border)',
-            background: failed ? '#fff5f5' : 'var(--cream)',
+            background: failed ? 'var(--danger-bg)' : 'var(--cream)',
             color: failed ? 'var(--crimson)' : 'var(--ink-soft)',
             fontSize: 11,
             cursor: 'pointer',
@@ -793,7 +784,7 @@ const iconBtnStyle = {
   width: 22,
   height: 22,
   borderRadius: '50%',
-  background: 'rgba(26,20,16,0.7)',
+  background: 'var(--overlay-strong)',
   border: 'none',
   color: 'white',
   cursor: 'pointer',

@@ -57,9 +57,10 @@ export function AutoGenStatusList({
               gap: 8,
               fontSize: 12,
               padding: '5px 8px',
-              background: s.state === 'error' ? '#fff5f5' : 'white',
+              background: s.state === 'error' ? 'var(--danger-bg)' : 'white',
               border: '1px solid',
-              borderColor: s.state === 'error' ? '#fcc' : 'var(--border)',
+              borderColor:
+                s.state === 'error' ? 'var(--danger-border)' : 'var(--border)',
             }}
           >
             {onToggle && (
@@ -201,7 +202,7 @@ export function TemplateFallbackNotice({
       style={{
         marginBottom: 12,
         padding: '10px 14px',
-        background: '#fff5f5',
+        background: 'var(--danger-bg)',
         fontSize: 12,
         lineHeight: 1.6,
         color: 'var(--crimson)',
@@ -345,19 +346,17 @@ export function TemplateEditor({
           <div style={{ display: 'flex', gap: 8 }}>
             <button
               type="button"
-              className="btn-primary"
+              className="btn-primary btn-sm"
               onClick={handleSave}
               disabled={!canSave}
-              style={{ fontSize: 12, padding: '7px 16px' }}
             >
               {saved ? 'Saved!' : '양식 저장'}
             </button>
             {stored !== undefined && (
               <button
                 type="button"
-                className="btn-ghost"
+                className="btn-ghost btn-sm"
                 onClick={handleReset}
-                style={{ fontSize: 12, padding: '7px 16px' }}
               >
                 기본 양식으로 되돌리기
               </button>
@@ -486,7 +485,7 @@ export function PromptBox({
             position: 'fixed',
             inset: 0,
             zIndex: 200,
-            background: 'rgba(26,20,16,0.7)',
+            background: 'var(--overlay-strong)',
             backdropFilter: 'blur(4px)',
             display: 'flex',
             alignItems: 'center',
@@ -514,7 +513,7 @@ export function PromptBox({
                 width: 48,
                 height: 48,
                 borderRadius: '50%',
-                background: 'rgba(74,103,65,0.12)',
+                background: 'var(--sage-tint)',
                 border: '1px solid var(--sage)',
                 display: 'flex',
                 alignItems: 'center',
@@ -647,16 +646,7 @@ export function SaveCompositionBox({
       {parsed.length > 0 && (
         <div style={{ marginBottom: 12 }}>
           {!countMatch && (
-            <div
-              style={{
-                fontSize: 11,
-                color: 'var(--crimson)',
-                marginBottom: 8,
-                padding: '6px 10px',
-                background: '#fff5f5',
-                border: '1px solid #fcc',
-              }}
-            >
+            <div className="alert-error" style={{ marginBottom: 8 }}>
               ⚠ 분할된 항목 {parsed.length}개 / DQ {dqs.length}개 — 수가 맞지
               않아요
             </div>
@@ -686,7 +676,7 @@ export function SaveCompositionBox({
                     fontSize: 11,
                     lineHeight: 1.5,
                     color: 'var(--ink-soft)',
-                    background: parsed[i] ? 'rgba(74,103,65,0.06)' : 'white',
+                    background: parsed[i] ? 'var(--sage-tint)' : 'white',
                     border: '1px solid',
                     borderColor: parsed[i] ? 'var(--sage)' : 'var(--border)',
                     maxHeight: 56,
@@ -709,12 +699,10 @@ export function SaveCompositionBox({
       {parsed.length > 0 && (
         <button
           type="button"
-          className="btn-primary"
+          className="btn-primary btn-sm"
           onClick={handleSaveAll}
           disabled={!countMatch || saved}
           style={{
-            fontSize: 12,
-            padding: '7px 16px',
             display: 'flex',
             alignItems: 'center',
             gap: 6,
@@ -771,12 +759,10 @@ export function SaveCharInfoBox({ novel }: { novel: Novel }) {
       />
       <button
         type="button"
-        className="btn-primary"
+        className="btn-primary btn-sm"
         onClick={handleSave}
         disabled={!value.trim()}
         style={{
-          fontSize: 12,
-          padding: '7px 16px',
           display: 'flex',
           alignItems: 'center',
           gap: 6,
@@ -823,12 +809,10 @@ export function SaveCharPromptBox({
       />
       <button
         type="button"
-        className="btn-primary"
+        className="btn-primary btn-sm"
         onClick={handleSave}
         disabled={!value.trim()}
         style={{
-          fontSize: 12,
-          padding: '7px 16px',
           display: 'flex',
           alignItems: 'center',
           gap: 6,

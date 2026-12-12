@@ -381,7 +381,7 @@ export default function GrammarForm({
         <div
           style={{
             padding: '10px 14px',
-            background: '#fff5f5',
+            background: 'var(--danger-bg)',
             fontSize: 12,
             lineHeight: 1.6,
             color: 'var(--crimson)',

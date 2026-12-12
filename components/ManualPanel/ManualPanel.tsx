@@ -200,8 +200,8 @@ export default function ManualPanel({ novel }: Props) {
       <div
         style={{
           padding: '10px 14px',
-          background: 'rgba(201,168,76,0.08)',
-          border: '1px solid rgba(201,168,76,0.2)',
+          background: 'var(--gold-tint-weak)',
+          border: '1px solid var(--gold-border)',
           marginBottom: 20,
           fontSize: 12,
           color: 'var(--ink-soft)',

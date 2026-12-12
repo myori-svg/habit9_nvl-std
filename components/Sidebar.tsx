@@ -175,7 +175,7 @@ export default function Sidebar({ open, onNavigate }: Props) {
               cursor: 'pointer',
               background:
                 activeNovelId === novel.id
-                  ? 'rgba(201,168,76,0.12)'
+                  ? 'var(--gold-tint)'
                   : 'transparent',
               borderLeft:
                 activeNovelId === novel.id

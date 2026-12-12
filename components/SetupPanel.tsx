@@ -312,8 +312,8 @@ export default function SetupPanel({ novel }: Props) {
           {error && (
             <div
               style={{
-                background: '#fff5f5',
-                border: '1px solid #fcc',
+                background: 'var(--danger-bg)',
+                border: '1px solid var(--danger-border)',
                 padding: '10px 14px',
                 fontSize: 13,
                 color: 'var(--crimson)',

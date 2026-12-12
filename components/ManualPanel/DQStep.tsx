@@ -177,16 +177,7 @@ export default function DQStep({
           {uploading ? '파싱 중…' : '서머리 파일 업로드 (.docx / .txt)'}
         </button>
         {uploadError && (
-          <div
-            style={{
-              marginTop: 8,
-              padding: '8px 12px',
-              background: '#fff5f5',
-              border: '1px solid #fcc',
-              fontSize: 12,
-              color: 'var(--crimson)',
-            }}
-          >
+          <div className="alert-error" style={{ marginTop: 8 }}>
             {uploadError}
           </div>
         )}
@@ -281,7 +272,7 @@ export default function DQStep({
                     cursor: 'pointer',
                     fontSize: 12,
                     borderColor: sel ? 'var(--gold)' : 'var(--border)',
-                    background: sel ? 'rgba(201,168,76,0.1)' : 'white',
+                    background: sel ? 'var(--gold-tint-weak)' : 'white',
                     display: 'flex',
                     alignItems: 'center',
                     gap: 5,
@@ -392,12 +383,10 @@ export default function DQStep({
           />
           <button
             type="button"
-            className="btn-primary"
+            className="btn-primary btn-sm"
             onClick={handleSaveDQs}
             disabled={!dqResult.trim() || saved}
             style={{
-              fontSize: 12,
-              padding: '7px 16px',
               display: 'flex',
               alignItems: 'center',
               gap: 6,

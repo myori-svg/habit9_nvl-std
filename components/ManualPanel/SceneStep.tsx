@@ -159,7 +159,7 @@ export default function SceneStep({
                     cursor: 'pointer',
                     fontSize: 12,
                     borderColor: sel ? 'var(--gold)' : 'var(--border)',
-                    background: sel ? 'rgba(201,168,76,0.1)' : 'white',
+                    background: sel ? 'var(--gold-tint-weak)' : 'white',
                     display: 'flex',
                     alignItems: 'center',
                     gap: 5,

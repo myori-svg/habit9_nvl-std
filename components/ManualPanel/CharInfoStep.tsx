@@ -162,8 +162,8 @@ export default function CharInfoStep({
                         border: '1px solid',
                         borderColor: exists ? 'var(--sage)' : 'var(--gold)',
                         background: exists
-                          ? 'rgba(74,103,65,0.08)'
-                          : 'rgba(201,168,76,0.1)',
+                          ? 'var(--sage-tint)'
+                          : 'var(--gold-tint-weak)',
                         display: 'flex',
                         alignItems: 'center',
                         gap: 6,
@@ -280,7 +280,7 @@ export default function CharInfoStep({
                     background: hasInfo
                       ? 'var(--parchment)'
                       : selected
-                        ? 'rgba(201,168,76,0.08)'
+                        ? 'var(--gold-tint-weak)'
                         : 'white',
                     cursor: hasInfo ? 'not-allowed' : 'pointer',
                     opacity: hasInfo ? 0.5 : 1,
