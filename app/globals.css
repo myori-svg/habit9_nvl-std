@@ -139,6 +139,41 @@ h3,
   color: var(--ink);
 }
 
+/* 눌림 피드백: 모든 버튼 공통 (인라인 스타일 버튼 포함).
+   배경색이 인라인으로 지정돼 있어도 먹도록 filter로 색을 어둡게 한다. */
+button {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+button:not(:disabled) {
+  transition:
+    transform 0.12s ease,
+    filter 0.12s ease,
+    background 0.2s,
+    border-color 0.2s,
+    color 0.2s,
+    opacity 0.2s;
+}
+button:not(:disabled):active {
+  transform: scale(0.95);
+  filter: brightness(0.82);
+}
+.btn-primary:not(:disabled):active,
+.btn-gold:not(:disabled):active {
+  transform: scale(0.95);
+  filter: brightness(0.82);
+}
+.btn-ghost:not(:disabled):active {
+  background: var(--parchment-dark);
+  border-color: var(--gold);
+  transform: scale(0.95);
+  filter: brightness(0.92);
+}
+button:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
 .card {
   background: white;
   border: 1px solid var(--border);
