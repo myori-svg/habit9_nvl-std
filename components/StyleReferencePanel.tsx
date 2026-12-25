@@ -1,6 +1,7 @@
 'use client';
 import { ChevronRight, Palette, RefreshCw, Upload, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { describeSaveError } from '@/lib/save-error';
 import { useStore } from '@/lib/store';
 import { useFileDrop } from '@/lib/useFileDrop';
 import type { Novel } from '@/types';
@@ -29,7 +30,7 @@ const tileButtonStyle = {
   width: 18,
   height: 18,
   borderRadius: '50%',
-  background: 'rgba(26,20,16,0.7)',
+  background: 'var(--overlay-strong)',
   border: 'none',
   cursor: 'pointer',
   display: 'flex',
@@ -54,7 +55,13 @@ export function StyleReferenceFields({ novel }: { novel: Novel }) {
     novel.stylePrompt || ''
   );
 
+  const [stylePromptError, setStylePromptError] = useState('');
+  // 저장에 실패하면 화면 값이 서버 값으로 되돌아가는데, 사용자가 입력한 글은
+  // 지우지 않는다(다시 포커스를 벗어나면 재시도).
+  const stylePromptFailed = useRef(false);
+
   useEffect(() => {
+    if (stylePromptFailed.current) return;
     setStylePromptInput(novel.stylePrompt || '');
   }, [novel.stylePrompt]);
 
@@ -84,14 +91,33 @@ export function StyleReferenceFields({ novel }: { novel: Novel }) {
         className="input-field"
         value={stylePromptInput}
         onChange={(e) => setStylePromptInput(e.target.value)}
-        onBlur={() => {
-          if (stylePromptInput !== (novel.stylePrompt || '')) {
-            updateNovel(novel.id, { stylePrompt: stylePromptInput });
+        onBlur={async () => {
+          if (stylePromptInput === (novel.stylePrompt || '')) {
+            // 서버 값과 같아졌으면(되돌렸으면) 실패 상태를 풀어 서버 동기화를 다시 받는다.
+            stylePromptFailed.current = false;
+            setStylePromptError('');
+            return;
+          }
+          setStylePromptError('');
+          try {
+            await updateNovel(novel.id, { stylePrompt: stylePromptInput });
+            stylePromptFailed.current = false;
+          } catch (e) {
+            stylePromptFailed.current = true;
+            setStylePromptError(describeSaveError(e));
           }
         }}
         placeholder="e.g. cozy watercolor storybook illustration, soft pastel colors, hand-drawn outlines…"
         style={{ fontSize: 12, minHeight: 56, marginBottom: 14 }}
       />
+      {stylePromptError && (
+        <div
+          className="alert-error"
+          style={{ marginTop: -8, marginBottom: 14 }}
+        >
+          {stylePromptError}
+        </div>
+      )}
 
       <div style={{ ...sectionLabelStyle, marginBottom: 10 }}>
         스타일 참고 이미지 (여러 장 추가 가능 — 자동 생성 품질에 영향)
@@ -221,7 +247,7 @@ export function StyleReferenceCallout({ novel }: { novel: Novel }) {
         gap: 12,
         padding: '14px 16px',
         marginBottom: 16,
-        background: 'rgba(201,168,76,0.1)',
+        background: 'var(--gold-tint-weak)',
       }}
     >
       <Palette

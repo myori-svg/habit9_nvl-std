@@ -1,6 +1,6 @@
 'use client';
 import { Menu, Settings } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import GrammarPanel from '@/components/GrammarPanel/GrammarPanel';
 import HistoryPanel from '@/components/HistoryPanel';
 import ManualPanel from '@/components/ManualPanel/ManualPanel';
@@ -12,9 +12,34 @@ import { useStore } from '@/lib/store';
 
 type Tab = 'work' | 'manual' | 'history' | 'grammar';
 
+const TAB_IDS: Tab[] = ['manual', 'work', 'history', 'grammar'];
+
+function readTabFromUrl(): Tab | null {
+  const v = new URLSearchParams(window.location.search).get('tab');
+  return TAB_IDS.find((id) => id === v) ?? null;
+}
+
 export default function Home() {
   const { activeNovelId, novels } = useStore();
   const [tab, setTab] = useState<Tab>('manual');
+  // URL ?tab= 과 동기화 (새로고침·공유·뒤로가기 지원)
+  useEffect(() => {
+    const sync = () => setTab(readTabFromUrl() ?? 'manual');
+    sync();
+    window.addEventListener('popstate', sync);
+    return () => window.removeEventListener('popstate', sync);
+  }, []);
+
+  const changeTab = (next: Tab) => {
+    setTab(next);
+    const url = new URL(window.location.href);
+    url.searchParams.set('tab', next);
+    // 단계 파라미터는 Manual Mode 전용이므로 탭 전환 시 제거
+    url.searchParams.delete('step');
+    url.searchParams.delete('sub');
+    window.history.pushState(null, '', url);
+  };
+
   const [showSettings, setShowSettings] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
@@ -32,7 +57,8 @@ export default function Home() {
     label: 'Grammar',
   };
   const TABS = novel ? [...NOVEL_TABS, GRAMMAR_TAB] : [GRAMMAR_TAB];
-  const activeTab: Tab = TABS.some((t) => t.id === tab) ? tab : 'grammar';
+  // 소설이 없을 때 Grammar가 아닌 탭이면 아래 main에서 EmptyState를 보여준다.
+  const activeTab: Tab = tab;
 
   return (
     <div style={{ display: 'flex', height: '100vh', overflow: 'hidden' }}>
@@ -87,7 +113,7 @@ export default function Home() {
                 <button
                   type="button"
                   key={t.id}
-                  onClick={() => setTab(t.id)}
+                  onClick={() => changeTab(t.id)}
                   style={{
                     background: 'none',
                     border: 'none',

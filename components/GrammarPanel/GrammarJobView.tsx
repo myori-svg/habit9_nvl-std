@@ -209,7 +209,7 @@ export default function GrammarJobView({
       {running && (
         <div
           style={{
-            ...notice('rgba(201,168,76,0.12)', 'var(--ink)'),
+            ...notice('var(--gold-tint)', 'var(--ink)'),
             display: 'flex',
             alignItems: 'center',
             gap: 10,
@@ -239,7 +239,7 @@ export default function GrammarJobView({
       )}
 
       {stalled && (
-        <div style={notice('#fff5f5', 'var(--crimson)')}>
+        <div style={notice('var(--danger-bg)', 'var(--crimson)')}>
           서버 작업이 중간에 끊긴 것 같아요.
           <div>{retryButton('다시 시작')}</div>
         </div>
@@ -253,7 +253,7 @@ export default function GrammarJobView({
       )}
 
       {run.status === 'error' && (
-        <div style={notice('#fff5f5', 'var(--crimson)')}>
+        <div style={notice('var(--danger-bg)', 'var(--crimson)')}>
           생성에 실패했어요{result ? ' (이전 결과는 그대로 남아 있어요)' : ''}:{' '}
           {run.error}
           <div>{retryButton('다시 시도')}</div>
@@ -261,11 +261,13 @@ export default function GrammarJobView({
       )}
 
       {actionError && (
-        <div style={notice('#fff5f5', 'var(--crimson)')}>{actionError}</div>
+        <div style={notice('var(--danger-bg)', 'var(--crimson)')}>
+          {actionError}
+        </div>
       )}
 
       {result?.provider === 'openai' && (
-        <div style={notice('rgba(201,168,76,0.18)', 'var(--ink)')}>
+        <div style={notice('var(--gold-tint)', 'var(--ink)')}>
           <strong>OpenAI로 만든 결과예요.</strong> Gemini가 실패해서 대신
           만들었어요. 문제 스타일이 평소와 다를 수 있어요.
           {result.geminiFailure && (
@@ -278,7 +280,7 @@ export default function GrammarJobView({
       )}
 
       {result && result.questions.length !== requested && (
-        <div style={notice('#fff5f5', 'var(--crimson)')}>
+        <div style={notice('var(--danger-bg)', 'var(--crimson)')}>
           {requested}개를 요청했는데 {result.questions.length}개만 나왔어요.
         </div>
       )}

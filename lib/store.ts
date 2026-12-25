@@ -8,26 +8,124 @@ import type {
   Novel,
 } from '@/types';
 import {
-  deleteNovel as fbDeleteNovel,
-  deleteParts as fbDeleteParts,
   deletePromptTemplate as fbDeletePromptTemplate,
   savePromptTemplate as fbSavePromptTemplate,
   stopAutoRun as fbStopAutoRun,
   stopGrammarRun as fbStopGrammarRun,
-  saveCharacterImage,
-  saveNovel,
   subscribeGrammarJobs,
-  subscribeNovels,
   subscribePromptTemplates,
 } from './firestore';
+import {
+  applyAddPartsLocal,
+  applyCharacterChangesLocal,
+  applySetPartDQsLocal,
+  applyUpdateDQLocal,
+  type CharacterChanges,
+  canResyncAfterWrite,
+  carryStyleRefImages,
+  createPendingQueue,
+  type NovelMetaPatch,
+  type PendingHandle,
+} from './novel-mutations';
+import { novelRepo } from './novel-repo';
+import type { NovelDocUpdate } from './novel-tx';
 import { type PromptTemplateKey, validatePromptTemplate } from './prompts';
+import { restoreSelection } from './selection';
+
+// 서버(구독)가 마지막으로 알려준 소설. 저장이 실패했거나 아무것도 쓰지 않았을 때
+// 화면 값을 이 값 기준으로 맞춘다.
+const lastServerNovels = new Map<string, Novel>();
+
+// 저장 중(트랜잭션 진행 중)인 낙관적 변경. Firestore 트랜잭션은 SDK의 로컬 지연
+// 보정이 없어서, 저장 도중 도착한 구독 스냅샷(아직 변경이 없는 서버 값)이 화면의
+// 변경을 잠깐 덮어쓴다. 그래서 저장이 끝나기 전까지만 스냅샷 위에 다시 얹는다
+// (rebasePending). 끝나는 순간(성공·실패·쓴 게 없음) 항목을 지운다 — 끝난 변경을
+// 이후 스냅샷에 다시 얹으면 그 사이 다른 사람이 바꾼 같은 필드를 낡은 값으로
+// 덮어쓰기 때문이다. 필드 단위 updateDoc(updateNovel)은 SDK가 로컬 지연 보정을
+// 해 주므로 항목을 만들지 않는다.
+const pending = createPendingQueue();
+
+type SetState = (fn: (s: AppStore) => Partial<AppStore>) => void;
+
+// 소설 하나의 화면 값을 "마지막 서버 값 + 저장 중인 변경"으로 맞춘다. 서버 값을
+// 아직 모르면 fallback(없으면 그대로 둔다).
+function resyncNovel(set: SetState, novelId: string, fallback?: Novel): void {
+  const server = lastServerNovels.get(novelId);
+  const base = server ? pending.rebase(server) : fallback;
+  if (!base) return;
+  set((s) => ({
+    novels: s.novels.map((n) =>
+      n.id === novelId ? { ...base, styleRefImages: n.styleRefImages } : n
+    ),
+  }));
+}
+
+// 화면은 낙관적으로 먼저 고치고(apply), 저장은 novel-repo가 서버 최신 문서 기준으로
+// 한다(write). 트랜잭션 쓰기는 쓴 필드를 돌려주면(written) 끝난 뒤 구독 스냅샷이
+// 그것을 이미 담고 있거나 아무것도 쓰지 않았을 때 화면을 서버 값에 맞춘다.
+// 저장이 실패하면(예: 오프라인 — 트랜잭션은 큐에 쌓이지 않고 재시도 끝에 실패한다,
+// 또는 저장 대상이 서버에서 바뀌어 없어짐) 콘솔에 남기고 화면을 서버 값으로
+// 되돌린 뒤(서버 값을 모르면 변경 직전 값으로) 오류를 그대로 던진다. 호출한
+// 컴포넌트가 try/catch로 자기 오류 표시에 보여준다.
+// apply가 없으면 화면은 건드리지 않는다(호출한 쪽이 직접 반영).
+async function persistWrite<T>(
+  set: SetState,
+  novelId: string,
+  write: () => Promise<T>,
+  {
+    apply,
+    track = true,
+    revert = true,
+    written,
+  }: {
+    apply?: (n: Novel) => Novel;
+    // false면 저장 중 항목을 만들지 않는다(SDK가 로컬 지연 보정을 하는 쓰기).
+    track?: boolean;
+    revert?: boolean;
+    written?: (result: T) => NovelDocUpdate | null;
+  } = {}
+): Promise<T> {
+  let entry: PendingHandle | null = null;
+  let before: Novel | undefined;
+  if (apply) {
+    if (track) entry = pending.add(novelId, apply);
+    set((s) => ({
+      novels: s.novels.map((n) => {
+        if (n.id !== novelId) return n;
+        before = n;
+        return apply(n);
+      }),
+    }));
+  }
+  const drop = () => {
+    if (entry) pending.remove(entry);
+  };
+  let result: T;
+  try {
+    result = await write();
+  } catch (e) {
+    console.error('[store] 소설 저장 실패', novelId, e);
+    drop();
+    if (revert) resyncNovel(set, novelId, before);
+    throw e;
+  }
+  drop();
+  if (entry && written) {
+    // 쓴 게 없거나 스냅샷이 이미 담았으면 서버 값이 곧 정답이다. 아직 스냅샷이
+    // 안 왔으면 낙관적 값을 그대로 두고 그 스냅샷을 기다린다.
+    if (canResyncAfterWrite(lastServerNovels.get(novelId), written(result)))
+      resyncNovel(set, novelId);
+  }
+  return result;
+}
 
 interface AppStore {
   novels: Novel[];
   activeNovelId: string | null;
   setActiveNovel: (id: string) => void;
   addNovel: (novel: Novel) => Promise<void>;
-  updateNovel: (id: string, data: Partial<Novel>) => Promise<void>;
+  // 제목·요약·스타일 프롬프트 같은 최상위 스칼라 필드만 필드 단위로 저장한다.
+  updateNovel: (id: string, data: NovelMetaPatch) => Promise<void>;
   addStyleRefImage: (novelId: string, base64: string, mime: string) => void;
   removeStyleRefImage: (novelId: string, imageId: string) => void;
   replaceStyleRefImage: (
@@ -42,6 +140,16 @@ interface AppStore {
     novelId: string,
     charId: string,
     data: Partial<Character>
+  ) => Promise<void>;
+  // 여러 캐릭터의 필드 수정과 새 캐릭터 추가를 한 번의 트랜잭션으로 저장한다.
+  changeCharacters: (
+    novelId: string,
+    changes: CharacterChanges
+  ) => Promise<void>;
+  // 설정 자동 생성 결과로 챕터·캐릭터를 통째로 교체한다.
+  replaceSetupResult: (
+    novelId: string,
+    result: { parts: Novel['parts']; characters: Character[] }
   ) => Promise<void>;
   saveCharImage: (
     novelId: string,
@@ -98,29 +206,43 @@ export const useStore = create<AppStore>()(
 
       setActiveNovel: (id) => set({ activeNovelId: id }),
 
-      // 쓰기만 하고 로컬 state는 subscribe가 알아서 반영
+      // 쓰기만 하고 로컬 state는 subscribe가 알아서 반영. 새 소설 문서를 만드는
+      // 유일한 전체 쓰기다.
       addNovel: async (novel) => {
+        const previousId = get().activeNovelId;
         set({ activeNovelId: novel.id });
-        await saveNovel(novel);
+        try {
+          await novelRepo.create(novel);
+        } catch (e) {
+          // 만들어지지 않은 소설을 가리키지 않도록 선택을 되돌린다(그 사이 사용자가
+          // 다른 소설을 골랐으면 그대로 둔다).
+          console.error('[store] 소설 생성 실패', novel.id, e);
+          set((s) => ({
+            activeNovelId: restoreSelection(
+              s.activeNovelId,
+              novel.id,
+              previousId
+            ),
+          }));
+          throw e;
+        }
       },
 
-      // novel 문서 전체를 saveNovel(setDoc)로 덮어쓰는 함수들은, 쓰기 직후
-      // onSnapshot echo가 로컬 state에 반영되기 전에 다음 호출이 get().novels를
-      // 다시 읽으면 stale한 novel을 기준으로 재저장해 직전 변경을 덮어써버린다
-      // (여러 캐릭터를 순차 자동생성할 때 앞 캐릭터 저장분이 유실되는 원인이었음).
-      // 그래서 saveNovel 호출 전에 로컬 state도 optimistic하게 먼저 갱신한다.
+      // 이 아래 변경 함수들은 화면 state(get().novels)를 저장 기준으로 쓰지 않는다.
+      // 화면은 낙관적으로 먼저 고치되(UI 반응성), 저장은 novel-repo가 서버의 최신
+      // 문서를 다시 읽어 바뀐 부분만 반영한다. 그래서 연달아 호출해도 앞 변경이
+      // 사라지지 않고, 서버가 방금 쓴 장면 이미지·autoRun도 덮어쓰지 않는다.
       updateNovel: async (id, data) => {
-        const novel = get().novels.find((n) => n.id === id);
-        if (!novel) return;
-        const updated = { ...novel, ...data };
-        set((s) => ({
-          novels: s.novels.map((n) => (n.id === id ? updated : n)),
-        }));
-        await saveNovel(updated);
+        // 필드 단위 updateDoc은 SDK가 로컬 지연 보정(즉시 로컬 스냅샷)을 해 주므로
+        // 저장 중 항목을 만들지 않는다.
+        await persistWrite(set, id, () => novelRepo.updateMeta(id, data), {
+          apply: (n) => ({ ...n, ...data }),
+          track: false,
+        });
       },
 
       // styleRefImages는 Firestore에 저장되지 않는 in-memory 전용 필드라
-      // saveNovel을 거치지 않고 로컬 state만 직접 갱신한다 (그러지 않으면 다음
+      // 저장 경로(novel-repo)를 거치지 않고 로컬 state만 직접 갱신한다 (그러지 않으면 다음
       // onSnapshot에서 바로 사라짐)
       addStyleRefImage: (novelId, base64, mime) =>
         set((s) => ({
@@ -167,117 +289,121 @@ export const useStore = create<AppStore>()(
         })),
 
       deleteNovel: async (id) => {
+        const previousId = get().activeNovelId;
         const fallbackId = get().novels.find((n) => n.id !== id)?.id ?? null;
         set({ activeNovelId: fallbackId });
-        await fbDeleteNovel(id);
+        try {
+          await novelRepo.remove(id);
+        } catch (e) {
+          console.error('[store] 소설 삭제 실패', id, e);
+          set((s) => ({
+            activeNovelId: restoreSelection(
+              s.activeNovelId,
+              fallbackId,
+              previousId
+            ),
+          }));
+          throw e;
+        }
       },
 
       updateCharacter: async (novelId, charId, data) => {
-        const novel = get().novels.find((n) => n.id === novelId);
-        if (!novel) return;
-        const updated = {
-          ...novel,
-          characters: novel.characters.map((c) =>
-            c.id === charId ? { ...c, ...data } : c
-          ),
-        };
-        set((s) => ({
-          novels: s.novels.map((n) => (n.id === novelId ? updated : n)),
-        }));
-        await saveNovel(updated);
+        await get().changeCharacters(novelId, { patches: { [charId]: data } });
+      },
+
+      changeCharacters: async (novelId, changes) => {
+        await persistWrite(
+          set,
+          novelId,
+          () => novelRepo.changeCharacters(novelId, changes),
+          {
+            written: (r) => r,
+            apply: (n) => ({
+              ...n,
+              characters: applyCharacterChangesLocal(n.characters, changes),
+            }),
+          }
+        );
+      },
+
+      replaceSetupResult: async (novelId, result) => {
+        await persistWrite(
+          set,
+          novelId,
+          () => novelRepo.replaceSetupResult(novelId, result),
+          { apply: (n) => ({ ...n, ...result }), written: (r) => r }
+        );
       },
 
       saveCharImage: async (novelId, charId, base64, mime) => {
-        const novel = get().novels.find((n) => n.id === novelId);
-        if (!novel) return '';
+        if (!get().novels.some((n) => n.id === novelId)) return '';
         // 저장소 업로드가 실패해도 이번 세션에서는 이 이미지를 참조 이미지로
         // 쓸 수 있도록 in-memory에 먼저 반영한다.
-        set((s) => ({
-          novels: s.novels.map((n) =>
-            n.id !== novelId
-              ? n
-              : {
-                  ...n,
-                  characters: n.characters.map((c) =>
-                    c.id === charId
-                      ? { ...c, imageBase64: base64, imageMime: mime }
-                      : c
-                  ),
-                }
-          ),
-        }));
-        const url = await saveCharacterImage(novel, charId, base64, mime);
+        const setLocal = (patch: Partial<Character>) =>
+          set((s) => ({
+            novels: s.novels.map((n) =>
+              n.id !== novelId
+                ? n
+                : {
+                    ...n,
+                    characters: applyCharacterChangesLocal(n.characters, {
+                      patches: { [charId]: patch },
+                    }),
+                  }
+            ),
+          }));
+        setLocal({ imageBase64: base64, imageMime: mime });
+        // 업로드 후 서버 최신 캐릭터에 imageUrl만 반영한다(다른 필드·캐릭터는 그대로).
+        // 실패해도 위에서 먼저 반영한 in-memory 이미지는 되돌리지 않는다.
+        const url = await persistWrite(
+          set,
+          novelId,
+          () => novelRepo.saveCharacterImage(novelId, charId, base64, mime),
+          { revert: false }
+        );
         // imageBase64는 in-memory에만 저장 (Firebase엔 URL만)
-        set((s) => ({
-          novels: s.novels.map((n) =>
-            n.id !== novelId
-              ? n
-              : {
-                  ...n,
-                  characters: n.characters.map((c) =>
-                    c.id === charId
-                      ? {
-                          ...c,
-                          imageUrl: url,
-                          imageBase64: base64,
-                          imageMime: mime,
-                        }
-                      : c
-                  ),
-                }
-          ),
-        }));
+        setLocal({ imageUrl: url, imageBase64: base64, imageMime: mime });
         return url;
       },
 
       updateDQ: async (novelId, partId, dqId, data) => {
-        const novel = get().novels.find((n) => n.id === novelId);
-        if (!novel) return;
-        const updated = {
-          ...novel,
-          parts: novel.parts.map((p) =>
-            p.id !== partId
-              ? p
-              : {
-                  ...p,
-                  discussionQuestions: p.discussionQuestions.map((dq) =>
-                    dq.id === dqId ? { ...dq, ...data } : dq
-                  ),
-                }
-          ),
-        };
-        set((s) => ({
-          novels: s.novels.map((n) => (n.id === novelId ? updated : n)),
-        }));
-        await saveNovel(updated);
+        await persistWrite(
+          set,
+          novelId,
+          () => novelRepo.updateQuestion(novelId, partId, dqId, data),
+          {
+            written: (r) => r,
+            apply: (n) => ({
+              ...n,
+              parts: applyUpdateDQLocal(n.parts, partId, dqId, data),
+            }),
+          }
+        );
       },
 
       setPartDQs: async (novelId, partId, questions) => {
-        const novel = get().novels.find((n) => n.id === novelId);
-        if (!novel) return [];
+        if (!get().novels.some((n) => n.id === novelId)) return [];
         const newDQs = questions.map((q) => ({
           id: crypto.randomUUID(),
           text: q.text,
           compositionPrompt: q.compositionPrompt ?? '',
         }));
-        const updated = {
-          ...novel,
-          parts: novel.parts.map((p) =>
-            p.id !== partId
-              ? p
-              : { ...p, discussionQuestions: newDQs, autoRun: undefined }
-          ),
-        };
-        set((s) => ({
-          novels: s.novels.map((n) => (n.id === novelId ? updated : n)),
-        }));
-        await saveNovel(updated);
+        await persistWrite(
+          set,
+          novelId,
+          () => novelRepo.replaceQuestions(novelId, partId, newDQs),
+          {
+            written: (r) => r,
+            apply: (n) => ({
+              ...n,
+              parts: applySetPartDQsLocal(n.parts, partId, newDQs),
+            }),
+          }
+        );
         return newDQs;
       },
 
       addChapterParts: async (novelId, chapters, sourceFileName) => {
-        const novel = get().novels.find((n) => n.id === novelId);
-        if (!novel) return;
         const sourceFileId = crypto.randomUUID();
         const newParts = chapters.map((c) => ({
           id: crypto.randomUUID(),
@@ -287,22 +413,33 @@ export const useStore = create<AppStore>()(
           sourceFileName,
           discussionQuestions: [],
         }));
-        const updated = { ...novel, parts: [...novel.parts, ...newParts] };
-        set((s) => ({
-          novels: s.novels.map((n) => (n.id === novelId ? updated : n)),
-        }));
-        await saveNovel(updated);
+        await persistWrite(
+          set,
+          novelId,
+          () => novelRepo.addParts(novelId, newParts),
+          {
+            written: (r) => r,
+            apply: (n) => ({
+              ...n,
+              parts: applyAddPartsLocal(n.parts, newParts),
+            }),
+          }
+        );
       },
 
       deleteParts: async (novelId, partIds) => {
-        set((s) => ({
-          novels: s.novels.map((n) =>
-            n.id === novelId
-              ? { ...n, parts: n.parts.filter((p) => !partIds.includes(p.id)) }
-              : n
-          ),
-        }));
-        await fbDeleteParts(novelId, partIds);
+        await persistWrite(
+          set,
+          novelId,
+          () => novelRepo.deleteParts(novelId, partIds),
+          {
+            written: (r) => r,
+            apply: (n) => ({
+              ...n,
+              parts: n.parts.filter((p) => !partIds.includes(p.id)),
+            }),
+          }
+        );
       },
 
       // 실행 기록은 서버가 쓰는 값이라 로컬 state를 먼저 고치지 않고, 저장 후
@@ -361,7 +498,17 @@ export const useStore = create<AppStore>()(
         if (existing) existing();
         if (existingPrompt) existingPrompt();
         if (existingGrammar) existingGrammar();
-        const unsub = subscribeNovels((novels) => set({ novels }));
+        const unsub = novelRepo.subscribe((novels) => {
+          lastServerNovels.clear();
+          for (const n of novels) lastServerNovels.set(n.id, n);
+          // 아직 저장 중인(끝나지 않은) 낙관적 변경만 스냅샷 위에 다시 얹는다.
+          set((s) => ({
+            novels: carryStyleRefImages(
+              novels.map((n) => pending.rebase(n)),
+              s.novels
+            ),
+          }));
+        });
         const promptUnsub = subscribePromptTemplates((promptTemplates) =>
           set({ promptTemplates })
         );
@@ -380,6 +527,9 @@ export const useStore = create<AppStore>()(
         if (unsubscribe) {
           unsubscribe();
           set({ unsubscribe: null });
+          // 구독이 끝나면 서버 값 기억과 저장 중 항목도 의미가 없다.
+          lastServerNovels.clear();
+          pending.clear();
         }
         if (promptUnsubscribe) {
           promptUnsubscribe();
@@ -393,12 +543,18 @@ export const useStore = create<AppStore>()(
     }),
     {
       name: 'novel-studio-v2',
+      // SSR 렌더와 첫 클라이언트 렌더를 맞추기 위해 localStorage 복원은 마운트 후에 한다.
+      // (FirebaseSyncProvider에서 rehydrate 호출)
+      skipHydration: true,
       partialize: (state) => ({
         activeNovelId: state.activeNovelId,
         history: state.history.map((h) => ({ ...h, imageBase64: undefined })),
         novels: state.novels.map((n) => ({
           ...n,
           styleRefImages: undefined,
+          // 서버 시각(Timestamp)은 JSON으로 저장하면 일반 객체가 되고, 캐시에서 쓸
+          // 일도 없어 남기지 않는다. 첫 스냅샷이 다시 채운다.
+          updatedAt: undefined,
           characters: n.characters.map((c) => ({
             ...c,
             imageBase64: undefined,

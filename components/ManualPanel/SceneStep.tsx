@@ -8,7 +8,7 @@ import {
 } from '@/lib/prompts';
 import { useStore } from '@/lib/store';
 import type { Novel } from '@/types';
-import { PromptBox, TemplateFallbackNotice } from './shared';
+import { PromptBox, ReselectOption, TemplateFallbackNotice } from './shared';
 
 interface Props {
   novel: Novel;
@@ -55,7 +55,11 @@ export default function SceneStep({
     sceneTemplate.template
   );
 
+  // 고르거나 글을 적으면 지금 보이는 챕터를 고른 것으로 고정한다.
+  const pinPart = () => setScenePartId((current) => current || scenePartId);
+
   const handleDQChange = (dqId: string) => {
+    pinPart();
     setSceneDQId(dqId);
     const dq = scenePart?.discussionQuestions.find((d) => d.id === dqId);
     if (dq?.compositionPrompt) {
@@ -72,6 +76,7 @@ export default function SceneStep({
   };
 
   const handleCompositionChange = (text: string) => {
+    pinPart();
     setSceneComposition(text);
     const autoIds = novel.characters
       .filter((c) =>
@@ -92,11 +97,13 @@ export default function SceneStep({
             onChange={(e) => {
               setScenePartId(e.target.value);
               setSceneDQId('');
-              setSceneComposition('');
+              // 없어진 챕터를 다시 고르는 것이면 적어 둔 구도는 남긴다.
+              if (scenePartId) setSceneComposition('');
             }}
             className="input-field"
             style={{ flex: 1, fontSize: 12 }}
           >
+            {!scenePart && <ReselectOption />}
             {novel.parts.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.label}
@@ -159,7 +166,7 @@ export default function SceneStep({
                     cursor: 'pointer',
                     fontSize: 12,
                     borderColor: sel ? 'var(--gold)' : 'var(--border)',
-                    background: sel ? 'rgba(201,168,76,0.1)' : 'white',
+                    background: sel ? 'var(--gold-tint-weak)' : 'white',
                     display: 'flex',
                     alignItems: 'center',
                     gap: 5,

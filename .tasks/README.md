@@ -38,6 +38,7 @@
 |[AM-04](active/AM-04.md)|자동 모드 스타일 참고 이미지 관리 UI|Auto Mode|진행 중 (UI 완료, 영구 저장 남음)|
 |[AM-05](active/AM-05.md)|자동 모드 장면 이미지 백그라운드 생성 + 영구 저장|Auto Mode|진행 중 (구현 완료, 실사용 확인 대기)|
 |[AM-06](active/AM-06.md)|자동 모드 전체 파이프라인 서버 백그라운드 실행|Auto Mode|진행 중 (구현·로직 검증 완료, 실사용 확인 대기)|
+|[SA-06](active/SA-06.md)|Firestore 저장 구조 개편 (서브컬렉션)|저장·아카이브|진행 중 (S0 완료, S1)|
 |[GR-02](active/GR-02.md)|Grammar 탭 — 골든벨 퀴즈 백그라운드 생성|Grammar Studio|진행 중 (구현·로직 검증 완료, 실사용 확인 대기)|
 
 ## 🟢 나중에 (backlog)

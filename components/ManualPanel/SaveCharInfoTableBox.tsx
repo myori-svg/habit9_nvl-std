@@ -1,12 +1,13 @@
 'use client';
 import { Check } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   type CharacterTableRow,
   characterNameKey,
   findMatchingCharacters,
   parseCharacterTable,
 } from '@/lib/character-table';
+import { describeSaveError } from '@/lib/save-error';
 import { useStore } from '@/lib/store';
 import type { Novel } from '@/types';
 import { saveLabelStyle } from './shared';
@@ -25,8 +26,11 @@ const linkButtonStyle = {
 // 연결해 정보를 저장하고, 연결되는 캐릭터가 없는 행은 새 캐릭터로 등록한다.
 // 체크된 행만 한 번에 저장한다.
 export default function SaveCharInfoTableBox({ novel }: { novel: Novel }) {
-  const { updateNovel } = useStore();
+  const { changeCharacters } = useStore();
   const [value, setValue] = useState('');
+  // 저장 뒤 타이머가 그때의 입력값을 볼 수 있게 둔다.
+  const valueRef = useRef(value);
+  valueRef.current = value;
   // 행 위치 → 사용자가 직접 바꾼 체크 상태. 없는 행은 기본값을 따른다.
   const [checkOverrides, setCheckOverrides] = useState<Record<number, boolean>>(
     {}
@@ -36,6 +40,7 @@ export default function SaveCharInfoTableBox({ novel }: { novel: Novel }) {
     {}
   );
   const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
   const rows = parseCharacterTable(value);
@@ -95,33 +100,37 @@ export default function SaveCharInfoTableBox({ novel }: { novel: Novel }) {
   };
 
   const handleSave = async () => {
+    if (saving) return;
+    const submitted = value;
+    setSaving(true);
     setError('');
     try {
       const createdAt = new Date().toISOString();
-      await updateNovel(novel.id, {
-        characters: [
-          ...novel.characters.map((c) => {
-            const info = infoByCharId.get(c.id);
-            return info === undefined ? c : { ...c, info };
-          }),
-          ...[...newRowsByName.values()].map((row) => ({
-            id: crypto.randomUUID(),
-            name: row.name,
-            info: row.info,
-            textPrompt: '',
-            createdAt,
-          })),
-        ],
+      await changeCharacters(novel.id, {
+        patches: Object.fromEntries(
+          [...infoByCharId].map(([id, info]) => [id, { info }])
+        ),
+        additions: [...newRowsByName.values()].map((row) => ({
+          id: crypto.randomUUID(),
+          name: row.name,
+          info: row.info,
+          textPrompt: '',
+          createdAt,
+        })),
       });
       setSaved(true);
       setTimeout(() => {
         setSaved(false);
+        // 그 사이 새 표를 붙여넣었으면 입력과 거기서 고른 것을 그대로 둔다.
+        if (valueRef.current !== submitted) return;
         setValue('');
         setCheckOverrides({});
         setRegisterAsNew({});
       }, 1500);
     } catch (e) {
-      setError(String(e));
+      setError(describeSaveError(e));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -295,7 +304,10 @@ export default function SaveCharInfoTableBox({ novel }: { novel: Novel }) {
           className="btn-primary"
           onClick={handleSave}
           disabled={
-            updateCount + newCount === 0 || conflictNames.size > 0 || saved
+            updateCount + newCount === 0 ||
+            conflictNames.size > 0 ||
+            saved ||
+            saving
           }
           style={{
             fontSize: 12,
@@ -305,7 +317,9 @@ export default function SaveCharInfoTableBox({ novel }: { novel: Novel }) {
             gap: 6,
           }}
         >
-          {saved ? (
+          {saving ? (
+            '저장 중…'
+          ) : saved ? (
             <>
               <Check size={12} /> Saved!
             </>
