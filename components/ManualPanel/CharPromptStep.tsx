@@ -1,6 +1,7 @@
 'use client';
 import { Sparkles, Square } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { NOT_READY_MESSAGE } from '@/lib/novel-persist';
 import { buildCharPromptPrompt, resolvePromptTemplate } from '@/lib/prompts';
 import { useStore } from '@/lib/store';
 import type { Novel } from '@/types';
@@ -29,7 +30,8 @@ export default function CharPromptStep({
   charPromptInfo,
   setCharPromptInfo,
 }: Props) {
-  const { updateCharacter, promptTemplates } = useStore();
+  const { updateCharacter, promptTemplates, novelStatus, watchSave } =
+    useStore();
   const [autoRunning, setAutoRunning] = useState(false);
   const [charStatus, setCharStatus] = useState<
     Record<string, AutoGenCharStatus>
@@ -69,11 +71,24 @@ export default function CharPromptStep({
 
   const handleAutoGenerate = async () => {
     stopRequested.current = false;
+    // 구독이 끊긴 소설은 낡은 값으로 생성을 시작하지 않는다.
+    if (novelStatus[novel.id]) {
+      setCharStatus(
+        Object.fromEntries(
+          selectedChars.map((c) => [
+            c.id,
+            { state: 'error', message: NOT_READY_MESSAGE },
+          ])
+        )
+      );
+      return;
+    }
     setAutoRunning(true);
     setCharStatus(
       Object.fromEntries(selectedChars.map((c) => [c.id, { state: 'pending' }]))
     );
 
+    const reportLost = watchSave(novel.id);
     for (const char of selectedChars) {
       if (stopRequested.current) {
         setCharStatus((prev) =>
@@ -127,6 +142,7 @@ export default function CharPromptStep({
           [char.id]: { state: 'done', message: '생성 완료!' },
         }));
       } catch (e) {
+        reportLost(e);
         setCharStatus((prev) => ({
           ...prev,
           [char.id]: { state: 'error', message: String(e) },

@@ -99,6 +99,28 @@ function compareAcrossVersions(
   return out;
 }
 
+// 버전 2 소설의 partCount가 챕터 문서 수와 같은지 (SA-06 S3-8). 문제는 id와 수만 담는다.
+export function checkPartCounts(data: DumpData): {
+  checked: number;
+  problems: string[];
+} {
+  const problems: string[] = [];
+  const v2 = data.novels.filter((n) => n.schemaVersion === 2);
+  for (const novel of v2) {
+    const prefix = `novels/${novel.__id}/parts/`;
+    const parts = data.subdocs?.filter(
+      (d) =>
+        d.__id.startsWith(prefix) && !d.__id.slice(prefix.length).includes('/')
+    ).length;
+    if (parts !== novel.partCount) {
+      problems.push(
+        `${novel.__id}: partCount ${novel.partCount}, 챕터 문서 ${parts ?? '없음'}`
+      );
+    }
+  }
+  return { checked: v2.length, problems };
+}
+
 export function compareDumps(
   before: DumpData,
   after: DumpData,

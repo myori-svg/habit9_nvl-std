@@ -1,5 +1,5 @@
 // MigrateStore의 Firestore 읽기 쪽 (SA-06 S2). 쓰기(update, writeSubdocs)는 쓰기
-// 가드가 파일 단위로 확인하는 scripts/migrate-novel.mjs · rollback-novel.mjs에 둔다.
+// 가드가 파일 단위로 확인하는 scripts/migrate-store.mjs · rollback-novel.mjs에 둔다.
 import {
   collection,
   deleteField,

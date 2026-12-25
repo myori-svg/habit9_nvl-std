@@ -528,13 +528,14 @@ describe('구독 조립', () => {
     const questionsOf = (id: string) =>
       v2.questions.filter((q) => q.partId === id).map((q) => q.data);
     let state = {} as NovelsState;
-    const stop = subscribeAssembled(
+    const { stop, setActive } = subscribeAssembled(
       source,
       (s) => {
         state = s;
       },
       (emit) => emit()
     );
+    setActive('n1');
     // v1로 시작해 실시간으로 v2가 된다: 다 올 때까지 v1 값 유지
     send('novels', [sample()]);
     send('novels', [{ ...meta, parts: [] }]);
@@ -584,7 +585,7 @@ describe('구독 조립', () => {
         state = s;
       },
       (emit) => queue.push(emit)
-    );
+    ).setActive('n1');
     send('novels', [v2.meta.data]);
     send(
       'n1/characters',
@@ -615,7 +616,7 @@ describe('구독 조립', () => {
     const { source, listeners, send } = fakeSource();
     const v2 = toV2(sample());
     let state = {} as NovelsState;
-    const stop = subscribeAssembled(
+    const { stop, setActive } = subscribeAssembled(
       source,
       (s) => {
         state = s;
@@ -637,6 +638,7 @@ describe('구독 조립', () => {
           v2.questions.filter((q) => q.partId === p).map((q) => q.data)
         );
     };
+    setActive('n1');
     send('novels', [v2.meta.data]);
     load();
     listeners.get('n1/p1')?.error(new Error('x'));
@@ -664,7 +666,7 @@ describe('구독 조립', () => {
       }
     };
     let state = {} as NovelsState;
-    const stop = subscribeAssembled(
+    const { stop, setActive } = subscribeAssembled(
       source,
       (s) => {
         state = s;
@@ -690,6 +692,7 @@ describe('구독 조립', () => {
           v2.questions.filter((q) => q.partId === p).map((q) => q.data)
         );
     };
+    setActive('n1');
     // 완성본이 한 번도 없으면 error
     send('novels', [{ ...meta, partCount: 4 }]);
     load();
@@ -723,14 +726,14 @@ describe('구독 조립', () => {
   it('marks a never-loaded novel as loading; zero parts is ready', () => {
     const { source, send } = fakeSource();
     let state = {} as NovelsState;
+    const id = emptyNovel.id;
     subscribeAssembled(
       source,
       (s) => {
         state = s;
       },
       (emit) => emit()
-    );
-    const id = emptyNovel.id;
+    ).setActive(id);
     send('novels', [toV2(emptyNovel).meta.data]);
     assert.deepEqual(state.status, { [id]: 'loading' });
     send(

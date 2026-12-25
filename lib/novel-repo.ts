@@ -6,7 +6,7 @@
 // 서버의 최신 문서를 다시 읽고 동결(migrating)과 저장 구조 버전을 확인한 뒤 쓴다.
 // - v1(문서 1개 + 배열): 최신 배열에 바뀐 부분만 반영해 그 배열 필드만 쓴다.
 // - v2(서브컬렉션): 같은 계산을 하고 바뀐 문서의 바뀐 필드만 쓴다(lib/novel-v2.ts).
-// - 새 소설 생성만 setDoc(문서 전체). 새 소설은 v1이다.
+// - 새 소설 생성만 문서 전체 쓰기. 구조 버전은 NEW_NOVEL_SCHEMA_VERSION.
 // 모든 생성·수정 payload는 SDK 호출 자리에서 stampNovelWrite로 감싼다(updatedAt
 // 시각 도장 — lib/novel-stamp.ts).
 import {
@@ -25,6 +25,7 @@ import { db } from './firebase';
 import { createSerialByKey } from './inflight';
 import {
   type NovelSource,
+  type NovelSubscription,
   type NovelsState,
   subscribeAssembled,
 } from './novel-assemble';
@@ -52,6 +53,8 @@ import {
   withVersion,
 } from './novel-tx';
 import {
+  createNovel,
+  NEW_NOVEL_SCHEMA_VERSION,
   removeV1Novel,
   removeV2Novel,
   runV2Write,
@@ -66,7 +69,11 @@ const NOVELS = 'novels';
 const TRANSACTION_MAX_ATTEMPTS = 10;
 
 export interface NovelRepo {
-  subscribe(cb: (state: NovelsState) => void): () => void;
+  // v2 소설의 상세는 반환값의 setActive로 고른 것만 구독한다.
+  subscribe(
+    cb: (state: NovelsState) => void,
+    onListError: (e: unknown) => void
+  ): NovelSubscription;
   create(novel: Novel): Promise<void>;
   remove(novelId: string): Promise<void>;
   updateMeta(novelId: string, patch: NovelMetaPatch): Promise<WriteReceipt>;
@@ -165,22 +172,14 @@ const listenTo =
         next({
           docs: snap.docs.map((d) => ({ id: d.id, data: d.data() })),
           fromCache: snap.metadata.fromCache,
+          changed: snap.docChanges().length > 0,
         }),
       error
     );
 
 const source: NovelSource = {
-  // 소설 목록은 예전처럼 문서가 바뀔 때만 알린다.
-  novels: (next, error) =>
-    onSnapshot(
-      query(collection(db, NOVELS), orderBy('createdAt', 'desc')),
-      (snap) =>
-        next({
-          docs: snap.docs.map((d) => ({ id: d.id, data: d.data() })),
-          fromCache: snap.metadata.fromCache,
-        }),
-      error
-    ),
+  // 메타데이터 알림은 첫 서버 목록(캐시와 같거나 비어 있어도)을 알기 위해 받는다.
+  novels: listenTo(query(collection(db, NOVELS), orderBy('createdAt', 'desc'))),
   characters: (novelId) =>
     listenTo(query(collection(db, NOVELS, novelId, 'characters'))),
   parts: (novelId) => listenTo(query(collection(db, NOVELS, novelId, 'parts'))),
@@ -191,18 +190,26 @@ const source: NovelSource = {
 };
 
 export const novelRepo: NovelRepo = {
-  subscribe(cb) {
-    return subscribeAssembled(source, (state) => {
-      versions = state.versions;
-      cb(state);
-    });
+  subscribe(cb, onListError) {
+    return subscribeAssembled(
+      source,
+      (state) => {
+        versions = state.versions;
+        cb(state);
+      },
+      undefined,
+      undefined,
+      onListError
+    );
   },
 
   // 새 소설 문서를 만든다 — 화면 값 전체를 쓰는 유일한 경로.
   async create(novel) {
-    await setDoc(
-      doc(db, NOVELS, novel.id),
-      stampNovelWrite(persistedNewNovel(novel))
+    await createNovel(
+      v2Db,
+      persistedNewNovel(novel),
+      NEW_NOVEL_SCHEMA_VERSION,
+      (value) => setDoc(doc(db, NOVELS, value.id), stampNovelWrite(value))
     );
   },
 

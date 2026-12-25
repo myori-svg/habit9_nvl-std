@@ -6,6 +6,7 @@ import {
   isAutoRunInProgress,
   isAutoRunStalled,
 } from '@/lib/auto-run';
+import { NOT_READY_MESSAGE } from '@/lib/novel-persist';
 import { splitCompositionScenes } from '@/lib/output-format';
 import { pickMentionedCharacters, resolvePromptTemplate } from '@/lib/prompts';
 import type { SceneCharacterInput } from '@/lib/scene-generation';
@@ -159,7 +160,9 @@ function describePipeline(
 }
 
 export default function WorkPanel({ novel }: Props) {
-  const { promptTemplates, stopAutoRun } = useStore();
+  const { promptTemplates, stopAutoRun, novelStatus } = useStore();
+  // 구독이 끊긴 소설은 낡은 값으로 생성을 시작하지 않는다.
+  const notReady = novelStatus[novel.id] !== undefined;
   const [selectedPartId, setSelectedPartId] = useState<string>(
     novel.parts[0]?.id ?? ''
   );
@@ -261,6 +264,10 @@ export default function WorkPanel({ novel }: Props) {
     slot: SceneSlot,
     text: string
   ): Promise<void> => {
+    if (notReady) {
+      setRequestError(NOT_READY_MESSAGE);
+      return;
+    }
     const key = slotKey(dqId, slot);
     const requestId = crypto.randomUUID();
     setItemStatus((prev) => ({
@@ -320,6 +327,10 @@ export default function WorkPanel({ novel }: Props) {
   // 무관하게 서버가 계속하고, 이 화면은 저장된 실행 기록을 구독해서 보여준다.
   const startAutoRun = async (mode: AutoRunMode) => {
     if (!selectedPart) return;
+    if (notReady) {
+      setRequestError(NOT_READY_MESSAGE);
+      return;
+    }
     setStarting(true);
     setRequestError('');
     setItemStatus({});

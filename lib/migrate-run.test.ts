@@ -7,10 +7,11 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import type { Novel } from '../types/index';
 import { FakeStore } from './__fixtures__/fake-migrate-store.ts';
-import { compareDumps } from './dump-compare.ts';
+import { checkPartCounts, compareDumps } from './dump-compare.ts';
 import { loadDump, writeDump } from './dump-files.ts';
 import { DUMP_FORMAT, type DumpData, toDumpDoc } from './dump-format.ts';
 import { legacyView, novelDiff, omitStamp } from './migrate-assemble.ts';
+import { migrateAll, readBulkOptions } from './migrate-bulk.ts';
 import {
   abortFreeze,
   type Deps,
@@ -118,6 +119,7 @@ function setup(data: object = novel()) {
     logs,
     controller,
     deps,
+    options,
     dump,
     migrate,
     rollback,
@@ -538,5 +540,138 @@ describe('신호를 받은 진짜 프로세스', () => {
     assert.equal(doc.migrating, true);
     assert.ok(doc.migratingAt);
     assert.equal(doc.schemaVersion, 1);
+  });
+});
+
+describe('여러 소설 이전', () => {
+  function bulk(ids = ['n1', 'n2', 'n3']) {
+    const t = setup();
+    t.store.docs.clear();
+    for (const id of ids) t.store.docs.set(`novels/${id}`, { ...novel(), id });
+    const dumps: number[] = [];
+    const run = (more: { apply?: boolean; ids?: string[] | 'all-v1' } = {}) =>
+      migrateAll(t.store, t.deps, {
+        apply: true,
+        ids: 'all-v1',
+        waitMs: 360_000,
+        noGenerationRunning: false,
+        baseline: t.options().dump,
+        takeDump: async () => {
+          dumps.push(Date.now());
+          return { dir: 'd', dump: t.options().dump! };
+        },
+        ...more,
+      });
+    const version = (id: string) =>
+      t.store.docs.get(`novels/${id}`)?.schemaVersion;
+    const frozen = () =>
+      [...t.store.docs.values()].filter((d) => d.migrating === true).length;
+    return { ...t, run, version, frozen, dumps };
+  }
+
+  it('is dry-run unless applied, and then freezes one novel at a time', async () => {
+    const t = bulk();
+    assert.deepEqual((await t.run({ apply: false })).planned, [
+      'n1',
+      'n2',
+      'n3',
+    ]);
+    assert.equal(t.version('n1'), 1);
+    let most = 0;
+    t.state.during = () => {
+      most = Math.max(most, t.frozen());
+    };
+    // 소설마다 6분을 기다려도 덤프를 새로 떠서 통과한다
+    const result = await t.run();
+    assert.deepEqual(result.done, ['n1', 'n2', 'n3']);
+    assert.equal(most, 1);
+    assert.equal(t.dumps.length, 4);
+    assert.deepEqual(checkPartCounts(t.options().dump!.data), {
+      checked: 3,
+      problems: [],
+    });
+    assert.deepEqual((await t.run({ ids: ['n1'] })).already, ['n1']);
+  });
+
+  it('stops on interruption with nothing frozen and resumes', async () => {
+    const t = bulk();
+    let waits = 0;
+    t.state.during = () => {
+      if (++waits === 2) t.controller.abort();
+    };
+    await assert.rejects(t.run(), /끝나지 않았어요/);
+    assert.deepEqual(['n1', 'n2', 'n3'].map(t.version), [2, 1, 1]);
+    assert.equal(t.frozen(), 0);
+    assert.match(t.logs.at(-1)!, /옮김 1.*실패 1 \(n2\).*남음 1 \(n3\)/);
+  });
+
+  it('passes verify:dump only when every novel moved', async () => {
+    const t = bulk();
+    const before = t.options().dump!.data;
+    const compare = () =>
+      compareDumps(before, t.options().dump!.data, { expectSchemaVersion: 2 });
+    await t.run({ ids: ['n1', 'n2'] });
+    assert.deepEqual(compare(), [
+      'novels/n3: after의 schemaVersion이 2이 아님',
+    ]);
+    await t.run();
+    assert.deepEqual(compare(), []);
+  });
+
+  it('gives up on a hung dump, on timeout or signal, with nothing frozen', async () => {
+    for (const abort of [false, true]) {
+      const t = bulk();
+      const run = migrateAll(t.store, t.deps, {
+        apply: true,
+        ids: ['n1'],
+        waitMs: 360_000,
+        noGenerationRunning: false,
+        baseline: t.options().dump,
+        takeDump: () => new Promise(() => {}),
+        dumpTimeoutMs: abort ? 60_000 : 10,
+      });
+      if (abort) setTimeout(() => t.controller.abort(), 10);
+      await assert.rejects(run, /끝나지 않았어요/);
+      assert.equal(t.version('n1'), 1);
+      assert.equal(t.frozen(), 0);
+    }
+  });
+
+  it('says everything moved when only the final dump fails', async () => {
+    const t = bulk(['n1']);
+    let calls = 0;
+    await assert.rejects(
+      migrateAll(t.store, t.deps, {
+        apply: true,
+        ids: 'all-v1',
+        waitMs: 360_000,
+        noGenerationRunning: false,
+        baseline: t.options().dump,
+        takeDump: async () => {
+          if (++calls > 1) throw new Error('x');
+          return { dir: 'd', dump: t.options().dump! };
+        },
+      }),
+      /모두 옮겼어요/
+    );
+    assert.equal(t.version('n1'), 2);
+  });
+
+  it('refuses without a fresh baseline and requires an explicit target', async () => {
+    const t = bulk();
+    await assert.rejects(
+      migrateAll(t.store, t.deps, {
+        apply: true,
+        ids: ['n1'],
+        waitMs: 360_000,
+        noGenerationRunning: false,
+        takeDump: async () => assert.fail('dumped'),
+      }),
+      /--dump/
+    );
+    assert.throws(() => readBulkOptions([]), /--all-v1/);
+    assert.throws(() => readBulkOptions(['--all-v1', 'n1']), /--all-v1/);
+    assert.throws(() => readBulkOptions(['--all-v1', '--apply']), /--dump/);
+    assert.equal(readBulkOptions(['n1']).options.apply, false);
   });
 });

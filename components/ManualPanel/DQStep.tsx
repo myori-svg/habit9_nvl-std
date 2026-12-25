@@ -53,8 +53,13 @@ export default function DQStep({
   dqCustomSummary,
   setDqCustomSummary,
 }: Props) {
-  const { promptTemplates, addChapterParts, deleteParts, setPartDQs } =
-    useStore();
+  const {
+    promptTemplates,
+    addChapterParts,
+    deleteParts,
+    setPartDQs,
+    watchSave,
+  } = useStore();
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
@@ -137,6 +142,7 @@ export default function DQStep({
     setSaving(true);
     setSaveError('');
     let done = 0;
+    const reportLost = watchSave(novel.id);
     try {
       for (const part of selectedParts) {
         try {
@@ -144,6 +150,7 @@ export default function DQStep({
           done++;
         } catch (e) {
           // 입력은 그대로 두어 다시 시도할 수 있게 한다. 앞 챕터는 이미 저장됐다.
+          reportLost(e);
           setSaveError(
             `"${part.label}" 저장에 실패했어요 (앞서 ${done}개 챕터는 저장됨). ${describeSaveError(e)}`
           );

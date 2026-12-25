@@ -2,6 +2,7 @@
 import { Check, Sparkles, Square } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { downloadBase64File } from '@/lib/download';
+import { NOT_READY_MESSAGE } from '@/lib/novel-persist';
 import {
   buildCharImagePrompt,
   getStyleRef,
@@ -54,7 +55,13 @@ export default function CharImageStep({
   uploadDone,
   setUploadDone,
 }: Props) {
-  const { saveCharImage, updateCharacter, promptTemplates } = useStore();
+  const {
+    saveCharImage,
+    updateCharacter,
+    promptTemplates,
+    novelStatus,
+    watchSave,
+  } = useStore();
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploadError, setUploadError] = useState('');
   // 프롬프트를 복사하거나 파일을 고르면 지금 보이는 캐릭터를 고른 것으로 고정한다.
@@ -94,7 +101,11 @@ export default function CharImageStep({
 
   const selectedChars = novel.characters.filter((c) => selected[c.id]);
 
-  const generateImageForChar = async (char: Character, label: string) => {
+  const generateImageForChar = async (
+    char: Character,
+    label: string,
+    reportLost = watchSave(novel.id)
+  ) => {
     setCharStatus((prev) => ({
       ...prev,
       [char.id]: { state: 'running', message: `${char.name} ${label}` },
@@ -129,6 +140,7 @@ export default function CharImageStep({
         [char.id]: { state: 'done', message: '생성 완료!' },
       }));
     } catch (e) {
+      reportLost(e);
       setCharStatus((prev) => ({
         ...prev,
         [char.id]: { state: 'error', message: String(e) },
@@ -138,10 +150,23 @@ export default function CharImageStep({
 
   const handleAutoGenerate = async () => {
     stopRequested.current = false;
+    // 구독이 끊긴 소설은 낡은 값으로 생성을 시작하지 않는다.
+    if (novelStatus[novel.id]) {
+      setCharStatus(
+        Object.fromEntries(
+          selectedChars.map((c) => [
+            c.id,
+            { state: 'error', message: NOT_READY_MESSAGE },
+          ])
+        )
+      );
+      return;
+    }
     setAutoRunning(true);
     setCharStatus(
       Object.fromEntries(selectedChars.map((c) => [c.id, { state: 'pending' }]))
     );
+    const reportLost = watchSave(novel.id);
     for (const char of selectedChars) {
       if (stopRequested.current) {
         setCharStatus((prev) =>
@@ -151,7 +176,7 @@ export default function CharImageStep({
         );
         continue;
       }
-      await generateImageForChar(char, '생성 중…');
+      await generateImageForChar(char, '생성 중…', reportLost);
     }
     setAutoRunning(false);
   };

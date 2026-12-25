@@ -73,6 +73,15 @@ function writeJson(dir: string, name: string, value: unknown): void {
   }
 }
 
+// 같은 초에 뜬 덤프가 있으면 뒤에 번호를 붙인다.
+export function freeDumpName(base: string, name: string): string {
+  const taken = (n: string) =>
+    existsSync(join(base, n)) || existsSync(join(base, `${n}.partial`));
+  let free = name;
+  for (let i = 2; taken(free); i++) free = `${name}-${i}`;
+  return free;
+}
+
 // `<이름>.partial`에 다 쓴 뒤 이름을 바꾼다. 중간에 끊기면 `.partial`만 남는다.
 // 같은 이름이 있으면 덮어쓰지 않고 실패한다.
 export function writeDump(

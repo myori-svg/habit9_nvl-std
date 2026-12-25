@@ -17,9 +17,19 @@ interface Props {
   onNavigate: () => void;
 }
 
+// 선택하지 않은 v2 소설은 parts가 비어 있어 partCounts의 수를 받는다.
+const partLabel = (count: number) => (count > 0 ? `${count}pts` : 'setup');
+
 export default function Sidebar({ open, onNavigate }: Props) {
-  const { novels, activeNovelId, deleteNovel, setActiveNovel, addNovel } =
-    useStore();
+  const {
+    novels,
+    partCounts,
+    listStatus,
+    activeNovelId,
+    deleteNovel,
+    setActiveNovel,
+    addNovel,
+  } = useStore();
   const [showAdd, setShowAdd] = useState(false);
   const [title, setTitle] = useState('');
   // 늦게 끝난 생성이 그때의 입력값을 볼 수 있게 둔다.
@@ -269,7 +279,7 @@ export default function Sidebar({ open, onNavigate }: Props) {
               <span
                 style={{ fontSize: 10, color: 'var(--ink-soft)', opacity: 0.5 }}
               >
-                {novel.parts.length > 0 ? `${novel.parts.length}pts` : 'setup'}
+                {partLabel(partCounts[novel.id] ?? novel.parts.length)}
               </span>
               <button
                 type="button"
@@ -301,7 +311,11 @@ export default function Sidebar({ open, onNavigate }: Props) {
               padding: '8px 10px',
             }}
           >
-            No projects yet
+            {listStatus === 'ready'
+              ? 'No projects yet'
+              : listStatus === 'loading'
+                ? '불러오는 중…'
+                : '목록을 불러오지 못했어요'}
           </p>
         )}
       </div>

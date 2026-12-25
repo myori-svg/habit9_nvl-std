@@ -614,7 +614,7 @@ export function SaveCompositionBox({
   compPartId: string;
   onType: () => void;
 }) {
-  const { updateDQ } = useStore();
+  const { updateDQ, watchSave } = useStore();
   const [value, setValue] = useState('');
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -639,6 +639,7 @@ export function SaveCompositionBox({
     setSaving(true);
     setSaveError('');
     let done = 0;
+    const reportLost = watchSave(novel.id);
     try {
       for (let i = 0; i < dqs.length; i++) {
         if (!parsed[i]) continue;
@@ -649,6 +650,7 @@ export function SaveCompositionBox({
           done++;
         } catch (e) {
           // 입력은 그대로 두어 다시 시도할 수 있게 한다. 앞 항목은 이미 저장됐다.
+          reportLost(e);
           setSaveError(
             `Q${i + 1}번 저장에 실패했어요 (앞서 ${done}개는 저장됨). ${describeSaveError(e)}`
           );
