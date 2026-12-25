@@ -75,7 +75,7 @@ export default function CharInfoStep({
   const { changeCharacters, promptTemplates } = useStore();
   const [addingChars, setAddingChars] = useState(false);
   const [addCharsError, setAddCharsError] = useState('');
-  const pinInfoTarget = useRef(() => {});
+  const pinInfoTarget = useRef((_ticked: string[]) => {});
   const charInfoTemplateResolved = resolvePromptTemplate(
     'charInfo',
     promptTemplates.charInfo
@@ -236,7 +236,7 @@ export default function CharInfoStep({
             </div>
           )}
 
-          <SaveCharInfoTableBox novel={novel} />
+          <SaveCharInfoTableBox key={novel.id} novel={novel} />
         </div>
       )}
 
@@ -282,7 +282,8 @@ export default function CharInfoStep({
                 <div
                   key={c.id}
                   onClick={() => {
-                    if (hasInfo) return;
+                    // 저장해서 정보가 생긴 캐릭터는 선택 해제만 할 수 있다.
+                    if (hasInfo && !selected) return;
                     setCharInfoNames((prev) =>
                       selected
                         ? prev.filter((n) => n !== c.name)
@@ -301,7 +302,7 @@ export default function CharInfoStep({
                       : selected
                         ? 'var(--gold-tint-weak)'
                         : 'white',
-                    cursor: hasInfo ? 'not-allowed' : 'pointer',
+                    cursor: hasInfo && !selected ? 'not-allowed' : 'pointer',
                     opacity: hasInfo ? 0.5 : 1,
                     transition: 'all 0.15s',
                   }}
@@ -342,7 +343,7 @@ export default function CharInfoStep({
               label="Gemini에 붙여넣을 프롬프트"
               prompt={charInfoPrompts[0].prompt}
               templateKey="charInfo"
-              onUse={() => pinInfoTarget.current()}
+              onUse={() => pinInfoTarget.current(charInfoNames)}
             />
           )}
           {charInfoPrompts.length > 1 && (
@@ -351,10 +352,14 @@ export default function CharInfoStep({
               prompt={charInfoPrompts
                 .map(({ name, prompt }) => `[${name}]\n${prompt}`)
                 .join('\n\n===\n\n')}
-              onUse={() => pinInfoTarget.current()}
+              onUse={() => pinInfoTarget.current(charInfoNames)}
             />
           )}
-          <SaveCharInfoBox novel={novel} pinRef={pinInfoTarget} />
+          <SaveCharInfoBox
+            key={novel.id}
+            novel={novel}
+            pinRef={pinInfoTarget}
+          />
         </div>
       )}
 
