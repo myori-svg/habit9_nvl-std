@@ -59,6 +59,13 @@ nvl-std/
 - 티켓 파일을 `active/` → `done/`으로 이동
 - `.tasks/README.md` 상태 업데이트
 
+### 커밋 메시지
+- 저장소 루트의 `.gitmessage` 템플릿 형식을 따른다. 처음 클론했다면 `git config commit.template .gitmessage`로 지정한다.
+- 제목: `타입(범위): 무엇을 했는지 한국어로 (티켓ID)` — 예) `feat(storage): 새 구조 변환 함수와 왕복 검증 추가 (SA-06 S0)`
+  - 타입은 feat / fix / refactor / chore / docs / style / test, 범위는 선택, 티켓이 있으면 끝에 괄호로 붙인다(단계가 있으면 함께).
+- 본문: 한 줄 비우고, 실제로 한 작업을 불렛으로 적는다 — 바꾼 파일·함수, 이유와 동작 변화, 검증 결과, 하지 않은 것·후속 작업.
+- `git commit -m`으로 커밋할 때도 같은 형식(제목 + 불렛 본문)을 지킨다.
+
 ## 주의사항
 - 선생님이 실사용 중 — 배포된 기능 건드릴 때 주의
 - Firebase 인증 없는 공유 DB 구조 (현재 단일 접근)
