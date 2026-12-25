@@ -30,6 +30,9 @@ const SCAN_DIRS = ['app', 'components', 'lib', 'scripts', 'types'];
 const EXEMPT_COLLECTIONS = ['promptTemplates', 'grammarJobs'];
 const DOC_WRITES = ['setDoc', 'updateDoc', 'addDoc'];
 const STAMP = 'stampNovelWrite';
+// novels 문서를 통째로 쓰는 것(setDoc·addDoc·.set)은 도장이 있어도 여기서만 한다:
+// 새 소설 생성, 그리고 덤프에서 되살리는 복구 스크립트(SA-06 S1.5).
+const WHOLE_DOC_FILES = ['lib/novel-repo.ts', 'scripts/fs-restore.mjs'];
 const SDK = /^(@?firebase\/firestore)(\/.*)?$/;
 const COMPAT = /^@?firebase\/.*compat/;
 const SKIPPED_FILES = ['scripts/gen-bg.mjs'];
@@ -210,6 +213,12 @@ function scanSource(file: string, text: string): Scan {
       ts.isIdentifier(payload.expression) &&
       payload.expression.text === stampName
     ) {
+      const callee = node.expression;
+      const wholeDoc = ts.isPropertyAccessExpression(callee)
+        ? callee.name.text === 'set'
+        : ['setDoc', 'addDoc'].includes(sdkName(callee) ?? '');
+      if (wholeDoc && !WHOLE_DOC_FILES.includes(file))
+        fail(node, '소설 문서를 통째로 쓰는 것은 허용한 파일에서만 해요');
       stamped++;
       return;
     }
@@ -281,7 +290,12 @@ describe('novels 쓰기 도장 가드', () => {
       []
     );
     // 검사가 헛돌지 않는지: 알려진 쓰기 파일에서 도장 호출을 실제로 찾았다.
-    for (const file of ['lib/novel-repo.ts', 'lib/firestore.ts'])
+    for (const file of [
+      'lib/novel-repo.ts',
+      'lib/firestore.ts',
+      'scripts/backfill-schema-version.mjs',
+      'scripts/fs-restore.mjs',
+    ])
       assert.ok(
         (results.find((r) => r.file === file)?.stamped ?? 0) > 0,
         `no stamped write found in ${file}`
@@ -294,8 +308,8 @@ describe('novels 쓰기 도장 가드', () => {
     const NOVELS = 'novels';
     const JOBS = 'grammarJobs';
   `;
-  const violations = (body: string) =>
-    scanSource('x.ts', HEAD + body).violations.length;
+  const violations = (body: string, file = 'lib/novel-repo.ts') =>
+    scanSource(file, HEAD + body).violations.length;
 
   it('accepts stamped writes and exempt collections', () => {
     assert.equal(
@@ -310,6 +324,16 @@ describe('novels 쓰기 도장 가드', () => {
       `),
       0
     );
+  });
+
+  it('rejects stamped whole-document writes outside the listed files', () => {
+    for (const body of [
+      `setDoc(doc(db, NOVELS, id), stampNovelWrite(v));`,
+      `runTransaction(db, async (t) => { t.set(doc(db, NOVELS, id), stampNovelWrite(v)); });`,
+    ]) {
+      assert.equal(violations(body, 'scripts/other.mjs'), 1);
+      assert.equal(violations(body, 'scripts/fs-restore.mjs'), 0);
+    }
   });
 
   for (const [label, body] of Object.entries({
