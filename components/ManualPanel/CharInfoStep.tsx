@@ -1,10 +1,13 @@
 'use client';
 import { Check } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { isSameName } from '@/lib/novel-mutations';
 import {
   buildCharInfoPrompt,
   parseCharacterNameLines,
   resolvePromptTemplate,
 } from '@/lib/prompts';
+import { describeSaveError } from '@/lib/save-error';
 import { useStore } from '@/lib/store';
 import type { Novel } from '@/types';
 import CharImageStep from './CharImageStep';
@@ -30,7 +33,8 @@ interface Props {
   charPromptName: string;
   setCharPromptName: React.Dispatch<React.SetStateAction<string>>;
   charPromptInfo: string;
-  setCharPromptInfo: React.Dispatch<React.SetStateAction<string>>;
+  // null이면 선택된 캐릭터의 저장된 정보를 다시 따라간다.
+  setCharPromptInfo: (next: string | null) => void;
   charImageName: string;
   setCharImageName: React.Dispatch<React.SetStateAction<string>>;
   imageFile: File | null;
@@ -68,12 +72,19 @@ export default function CharInfoStep({
   uploadDone,
   setUploadDone,
 }: Props) {
-  const { updateNovel, promptTemplates } = useStore();
+  const { changeCharacters, promptTemplates } = useStore();
+  const [addingChars, setAddingChars] = useState(false);
+  const [addCharsError, setAddCharsError] = useState('');
+  const pinInfoTarget = useRef(() => {});
   const charInfoTemplateResolved = resolvePromptTemplate(
     'charInfo',
     promptTemplates.charInfo
   );
   const charInfoTemplate = charInfoTemplateResolved.template;
+
+  // 저장할 때 중복으로 보는 기준(isSameName — 대소문자·따옴표 무시)과 같게 판정한다.
+  const isRegistered = (name: string) =>
+    novel.characters.some((c) => isSameName(c.name, name));
 
   const charInfoPrompts = charInfoNames.map((name) => ({
     name,
@@ -152,7 +163,7 @@ export default function CharInfoStep({
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                 {extractedChars.map((name) => {
-                  const exists = novel.characters.some((c) => c.name === name);
+                  const exists = isRegistered(name);
                   return (
                     <div
                       key={name}
@@ -183,17 +194,14 @@ export default function CharInfoStep({
             </div>
           )}
 
-          {extractedChars.some(
-            (name) => !novel.characters.some((c) => c.name === name)
-          ) && (
+          {extractedChars.some((name) => !isRegistered(name)) && (
             <button
               type="button"
               className="btn-primary"
-              onClick={() => {
+              disabled={addingChars}
+              onClick={async () => {
                 const newChars = extractedChars
-                  .filter(
-                    (name) => !novel.characters.some((c) => c.name === name)
-                  )
+                  .filter((name) => !isRegistered(name))
                   .map((name) => ({
                     id: crypto.randomUUID(),
                     name,
@@ -201,9 +209,15 @@ export default function CharInfoStep({
                     textPrompt: '',
                     createdAt: new Date().toISOString(),
                   }));
-                updateNovel(novel.id, {
-                  characters: [...novel.characters, ...newChars],
-                });
+                setAddingChars(true);
+                setAddCharsError('');
+                try {
+                  await changeCharacters(novel.id, { additions: newChars });
+                } catch (e) {
+                  setAddCharsError(describeSaveError(e));
+                } finally {
+                  setAddingChars(false);
+                }
               }}
               style={{
                 fontSize: 12,
@@ -213,8 +227,13 @@ export default function CharInfoStep({
                 gap: 6,
               }}
             >
-              <Check size={12} /> 새 캐릭터 저장
+              <Check size={12} /> {addingChars ? '저장 중…' : '새 캐릭터 저장'}
             </button>
+          )}
+          {addCharsError && (
+            <div className="alert-error" style={{ marginTop: 8 }}>
+              {addCharsError}
+            </div>
           )}
 
           <SaveCharInfoTableBox novel={novel} />
@@ -323,6 +342,7 @@ export default function CharInfoStep({
               label="Gemini에 붙여넣을 프롬프트"
               prompt={charInfoPrompts[0].prompt}
               templateKey="charInfo"
+              onUse={() => pinInfoTarget.current()}
             />
           )}
           {charInfoPrompts.length > 1 && (
@@ -331,9 +351,10 @@ export default function CharInfoStep({
               prompt={charInfoPrompts
                 .map(({ name, prompt }) => `[${name}]\n${prompt}`)
                 .join('\n\n===\n\n')}
+              onUse={() => pinInfoTarget.current()}
             />
           )}
-          <SaveCharInfoBox novel={novel} />
+          <SaveCharInfoBox novel={novel} pinRef={pinInfoTarget} />
         </div>
       )}
 

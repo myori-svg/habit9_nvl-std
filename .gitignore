@@ -9,3 +9,9 @@ tsconfig.tsbuildinfo
 
 backups/
 *.dump.json
+
+# Playwright e2e
+test-results/
+playwright-report/
+blob-report/
+e2e/.state/

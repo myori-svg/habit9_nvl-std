@@ -1,3 +1,4 @@
+import type { Timestamp } from 'firebase/firestore';
 import type { AutoRun, SceneImage, SceneSlot } from './index';
 
 // ── Firestore 저장 구조 v2 (SA-06) ────────────────────────────────
@@ -10,6 +11,11 @@ import type { AutoRun, SceneImage, SceneSlot } from './index';
 //
 // 문서 ID는 옛 배열 원소의 id를 그대로 쓴다. data에도 id를 남겨 옛 문서와 같은
 // 모양을 유지한다(조회 결과만으로 id를 알 수 있게).
+//
+// updatedAt(쓰기 시각 도장, firestore.rules 규칙 0)은 novels/{novelId} meta 문서에만
+// 있다. 변환 데이터가 아니라 "쓸 때 찍는 값"이라 toV2는 옮기지도 만들지도 않고,
+// meta를 쓰는 쪽(이행·롤백 스크립트, v2 저장소)이 stampNovelWrite로 넣는다. 하위
+// 컬렉션 문서의 도장은 S2에서 정한다.
 
 // 디스크에 저장되는 슬롯 필드 — base64·mime(메모리 전용)은 저장하지 않는다.
 export type PersistedSceneImage = Pick<
@@ -26,6 +32,7 @@ export interface NovelMetaV2 {
   partCount: number; // parts 서브컬렉션 문서 수(검증·ready 판정용)
   schemaVersion: 2;
   migrating?: boolean; // 이행 중 동결 표식
+  updatedAt?: Timestamp | null; // 저장된 문서를 읽었을 때만 있다(toV2 결과에는 없다)
 }
 
 export interface CharacterDocV2 {

@@ -143,7 +143,17 @@ function pick(
 
 const NOVEL_KEYS = ['id', 'title', 'summary', 'stylePrompt', 'createdAt'];
 // 메모리 전용(styleRefImages)·백업 덤프의 __id·배열은 meta로 가지 않는다.
-const NOVEL_IGNORED = ['__id', 'styleRefImages', 'characters', 'parts'];
+// schemaVersion: v1 문서의 정당한 메타 필드(1 또는 없음). v2 meta에는 항상 2를 새로
+// 쓰므로 여기서는 옮기지 않는다(경고도 아님). 1이 아닌 값은 toV2에서 따로 경고한다.
+// updatedAt: 쓰기 시각 도장(관리용 필드). 쓸 때마다 새로 찍으므로 옮기지 않는다.
+const NOVEL_IGNORED = [
+  '__id',
+  'styleRefImages',
+  'characters',
+  'parts',
+  'schemaVersion',
+  'updatedAt',
+];
 const CHARACTER_KEYS = [
   'id',
   'name',
@@ -237,6 +247,14 @@ export function toV2(novel: Novel): ToV2Result {
   assertValidId('novel', src.id);
   const novelId = src.id as string;
   const novelPath = `novels/${novelId}`;
+
+  if (src.schemaVersion !== undefined && src.schemaVersion !== 1) {
+    warnings.push({
+      code: 'invalid-value',
+      path: novelPath,
+      field: 'schemaVersion',
+    });
+  }
 
   const characterSrc = asArray<Rec>(src.characters, `${novelPath}/characters`);
   const partSrc = asArray<Rec>(src.parts, `${novelPath}/parts`);
@@ -345,7 +363,8 @@ function checkDataId(kind: string, docId: string, data: { id?: string }) {
 }
 
 // v2 문서들을 옛 Novel 모양으로 조립한다. 문서가 들어온 순서는 상관없다.
-// order·partCount·schemaVersion·migrating·selectedVersionId는 결과에 넣지 않는다.
+// order·partCount·schemaVersion·migrating·selectedVersionId·meta의 updatedAt은 결과에
+// 넣지 않는다.
 export function fromV2(docs: NovelV2Docs): Novel {
   const { meta } = docs;
   assertValidId('novel', meta.id);
@@ -422,6 +441,10 @@ export function fromV2(docs: NovelV2Docs): Novel {
 
 // ── normalize / diff ─────────────────────────────────────────────
 
+// 소설 최상위의 관리용 필드. 쓸 때마다 바뀌므로 "같다" 비교에서 뺀다(autoRun의
+// updatedAt 같은 안쪽 필드는 데이터이므로 비교한다).
+const BOOKKEEPING = ['updatedAt'];
+
 const MEMORY_ONLY = {
   novel: ['__id', 'styleRefImages'],
   character: ['imageBase64', 'imageMime'],
@@ -450,11 +473,14 @@ function canonical(value: unknown): unknown {
   return value;
 }
 
-// "같다"의 정의. 키 순서·undefined/필드 없음·`__id`·메모리 전용 필드·빈 sceneImages는 무시하고,
+// "같다"의 정의. 키 순서·undefined/필드 없음·`__id`·메모리 전용 필드·빈 sceneImages·
+// 소설 최상위 updatedAt은 무시하고,
 // ""는 필드 없음과 구분한다. 허용 목록이 아니라 일반 순회라서, 변환이 잃은 필드는 차이로 드러난다.
 export function normalizeNovel(novel: unknown): unknown {
   if (!isRecord(novel)) return novel;
-  const out = omit(novel, MEMORY_ONLY.novel);
+  const out = omit(novel, [...MEMORY_ONLY.novel, ...BOOKKEEPING]);
+  // v1 문서의 schemaVersion: 1은 없음과 같다. 다른 값(2 등)은 남겨서 차이로 드러낸다.
+  if (out.schemaVersion === 1) delete out.schemaVersion;
   out.characters = asArray<Rec>(novel.characters, 'characters').map((c) =>
     omit(c, MEMORY_ONLY.character)
   );

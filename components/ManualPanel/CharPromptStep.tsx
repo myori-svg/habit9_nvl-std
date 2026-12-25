@@ -8,6 +8,7 @@ import {
   type AutoGenCharStatus,
   AutoGenStatusList,
   PromptBox,
+  ReselectOption,
   SaveCharPromptBox,
   TemplateFallbackNotice,
 } from './shared';
@@ -17,7 +18,8 @@ interface Props {
   charPromptName: string;
   setCharPromptName: React.Dispatch<React.SetStateAction<string>>;
   charPromptInfo: string;
-  setCharPromptInfo: React.Dispatch<React.SetStateAction<string>>;
+  // null이면 선택된 캐릭터의 저장된 정보를 다시 따라간다.
+  setCharPromptInfo: (next: string | null) => void;
 }
 
 export default function CharPromptStep({
@@ -34,6 +36,9 @@ export default function CharPromptStep({
   >({});
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const stopRequested = useRef(false);
+  // 글을 적기 시작하면 지금 보이는 캐릭터를 고른 것으로 고정한다.
+  const pinTarget = () =>
+    setCharPromptName((current) => current || charPromptName);
 
   const charPromptTemplate = resolvePromptTemplate(
     'charPrompt',
@@ -217,15 +222,16 @@ export default function CharPromptStep({
           <select
             value={charPromptName}
             onChange={(e) => {
+              // 없어진 캐릭터를 다시 고르는 것이면 적어 둔 정보는 남긴다.
+              if (charPromptName) setCharPromptInfo(null);
               setCharPromptName(e.target.value);
-              const c = novel.characters.find(
-                (ch) => ch.name === e.target.value
-              );
-              setCharPromptInfo(c?.info ?? '');
             }}
             className="input-field"
             style={{ fontSize: 12, flex: 1 }}
           >
+            {!novel.characters.some((c) => c.name === charPromptName) && (
+              <ReselectOption />
+            )}
             {novel.characters.map((c) => (
               <option key={c.id} value={c.name}>
                 {c.name}
@@ -245,7 +251,10 @@ export default function CharPromptStep({
       <textarea
         className="input-field"
         value={charPromptInfo}
-        onChange={(e) => setCharPromptInfo(e.target.value)}
+        onChange={(e) => {
+          setCharPromptInfo(e.target.value);
+          pinTarget();
+        }}
         placeholder="캐릭터 정보 (⓪-1에서 Gemini가 생성한 결과 붙여넣기)"
         style={{ fontSize: 12, minHeight: 80, marginBottom: 12 }}
       />
@@ -257,8 +266,13 @@ export default function CharPromptStep({
         prompt={charPromptPrompt}
         label="Gemini에 붙여넣을 프롬프트"
         templateKey="charPrompt"
+        onUse={pinTarget}
       />
-      <SaveCharPromptBox novel={novel} charName={charPromptName} />
+      <SaveCharPromptBox
+        novel={novel}
+        charName={charPromptName}
+        onType={pinTarget}
+      />
     </div>
   );
 }

@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import { effectiveSelection } from '@/lib/selection';
 import type { Novel } from '@/types';
 import CharInfoStep from './CharInfoStep';
 import CompositionStep from './CompositionStep';
@@ -68,7 +69,9 @@ export default function ManualPanel({ novel }: Props) {
   const [dqCustomSummary, setDqCustomSummary] = useState('');
 
   // Step 2
-  const [compPartId, setCompPartId] = useState(novel.parts[0]?.id ?? '');
+  // 선택 값(compPartId, charPromptName, charImageName, scenePartId)은 사용자가 고른
+  // 것만 담는다. 실제 적용 값은 렌더할 때 목록에서 계산한다(effectiveSelection).
+  const [compPartId, setCompPartId] = useState('');
   const [compCustomDQ, setCompCustomDQ] = useState('');
 
   // Step 0
@@ -76,22 +79,17 @@ export default function ManualPanel({ novel }: Props) {
   const [charExtractInput, setCharExtractInput] = useState('');
   const [extractedChars, setExtractedChars] = useState<string[]>([]);
   const [charInfoNames, setCharInfoNames] = useState<string[]>([]);
-  const [charPromptName, setCharPromptName] = useState(
-    novel.characters[0]?.name ?? ''
-  );
-  const [charPromptInfo, setCharPromptInfo] = useState(
-    novel.characters[0]?.info ?? ''
-  );
-  const [charImageName, setCharImageName] = useState(
-    novel.characters[0]?.name ?? ''
-  );
+  const [charPromptName, setCharPromptName] = useState('');
+  // null이면 아직 직접 입력하지 않은 것 — 선택된 캐릭터의 정보를 따라간다.
+  const [charPromptInfo, setCharPromptInfo] = useState<string | null>(null);
+  const [charImageName, setCharImageName] = useState('');
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState('');
   const [uploading, setUploading] = useState(false);
   const [uploadDone, setUploadDone] = useState(false);
 
   // Step 3
-  const [scenePartId, setScenePartId] = useState(novel.parts[0]?.id ?? '');
+  const [scenePartId, setScenePartId] = useState('');
   const [sceneDQId, setSceneDQId] = useState('');
   const [sceneComposition, setSceneComposition] = useState('');
   const [sceneCharIds, setSceneCharIds] = useState<string[]>([]);
@@ -120,7 +118,6 @@ export default function ManualPanel({ novel }: Props) {
 
   // 소설을 바꾸면 처음 단계로 되돌린다 (최초 마운트에서는 URL 값을 유지)
   const prevNovelId = useRef(novel.id);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally resets only on novel switch
   useEffect(() => {
     if (prevNovelId.current !== novel.id) {
       prevNovelId.current = novel.id;
@@ -130,23 +127,36 @@ export default function ManualPanel({ novel }: Props) {
     }
     setDqChapters([]);
     setDqCustomSummary('');
-    setCompPartId(novel.parts[0]?.id ?? '');
+    setCompPartId('');
     setCompCustomDQ('');
     setCharExtractInput('');
     setExtractedChars([]);
     setCharInfoNames([]);
-    setCharPromptName(novel.characters[0]?.name ?? '');
-    setCharPromptInfo(novel.characters[0]?.info ?? '');
-    setCharImageName(novel.characters[0]?.name ?? '');
+    setCharPromptName('');
+    setCharPromptInfo(null);
+    setCharImageName('');
     setImageFile(null);
     setImagePreview('');
     setUploading(false);
     setUploadDone(false);
-    setScenePartId(novel.parts[0]?.id ?? '');
+    setScenePartId('');
     setSceneDQId('');
     setSceneComposition('');
     setSceneCharIds([]);
   }, [novel.id]);
+
+  const promptChar = effectiveSelection(
+    novel.characters,
+    charPromptName,
+    (c) => c.name
+  );
+  const imageChar = effectiveSelection(
+    novel.characters,
+    charImageName,
+    (c) => c.name
+  );
+  const partId = (selected: string) =>
+    effectiveSelection(novel.parts, selected, (p) => p.id)?.id ?? '';
 
   return (
     <div style={{ maxWidth: 800, margin: '0 auto' }}>
@@ -223,7 +233,7 @@ export default function ManualPanel({ novel }: Props) {
         {activeStep === 'composition' && (
           <CompositionStep
             novel={novel}
-            compPartId={compPartId}
+            compPartId={partId(compPartId)}
             setCompPartId={setCompPartId}
             compCustomDQ={compCustomDQ}
             setCompCustomDQ={setCompCustomDQ}
@@ -240,11 +250,16 @@ export default function ManualPanel({ novel }: Props) {
             setExtractedChars={setExtractedChars}
             charInfoNames={charInfoNames}
             setCharInfoNames={setCharInfoNames}
-            charPromptName={charPromptName}
+            // 캐릭터가 없으면 이름 입력칸에 직접 적은 값을 쓴다.
+            charPromptName={
+              novel.characters.length > 0
+                ? (promptChar?.name ?? '')
+                : charPromptName
+            }
             setCharPromptName={setCharPromptName}
-            charPromptInfo={charPromptInfo}
+            charPromptInfo={charPromptInfo ?? promptChar?.info ?? ''}
             setCharPromptInfo={setCharPromptInfo}
-            charImageName={charImageName}
+            charImageName={imageChar?.name ?? ''}
             setCharImageName={setCharImageName}
             imageFile={imageFile}
             setImageFile={setImageFile}
@@ -259,7 +274,7 @@ export default function ManualPanel({ novel }: Props) {
         {activeStep === 'scene' && (
           <SceneStep
             novel={novel}
-            scenePartId={scenePartId}
+            scenePartId={partId(scenePartId)}
             setScenePartId={setScenePartId}
             sceneDQId={sceneDQId}
             setSceneDQId={setSceneDQId}

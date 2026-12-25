@@ -15,7 +15,9 @@ import {
   noCharacters,
   noQuestions,
   sceneSlots,
+  schemaVersionOne,
   sourceFileNameOnly,
+  stampedNovel,
   withUndefinedValues,
 } from './__fixtures__/novel-shapes.ts';
 import {
@@ -481,6 +483,82 @@ describe('문서 크기·쓰기 수 (S0-9, S0-10)', () => {
     assert.equal(
       1 + r.characters.length + r.parts.length + r.questions.length,
       9
+    );
+  });
+});
+
+describe('schemaVersion: 1 (v1 소설의 정당한 메타 필드)', () => {
+  it('왕복해도 차이가 없고 경고가 없다', () => {
+    const r = toV2(schemaVersionOne);
+    assert.deepEqual(r.warnings, []);
+    assert.equal(r.meta.data.schemaVersion, 2); // v2 meta에는 2를 새로 쓴다
+    assert.deepEqual(
+      diffPaths(
+        normalizeNovel(fromV2(stripWarnings(r))),
+        normalizeNovel(schemaVersionOne)
+      ),
+      []
+    );
+  });
+
+  it('없음과 1은 같다 (normalize)', () => {
+    const withOne = clone(sceneSlots);
+    withOne.schemaVersion = 1;
+    assert.deepEqual(
+      diffPaths(normalizeNovel(withOne), normalizeNovel(sceneSlots)),
+      []
+    );
+  });
+
+  it('1이 아닌 값은 경고(toV2)하고 차이로 드러난다(normalize)', () => {
+    const odd = clone(sceneSlots);
+    odd.schemaVersion = 3;
+    assert.equal(toV2(odd).warnings[0]?.code, 'invalid-value');
+    assert.notDeepEqual(
+      diffPaths(normalizeNovel(odd), normalizeNovel(sceneSlots)),
+      []
+    );
+  });
+
+  it('역변환 결과에는 schemaVersion이 없다(롤백 스크립트가 1을 직접 쓴다)', () => {
+    const back = fromV2(stripWarnings(toV2(schemaVersionOne)));
+    assert.equal('schemaVersion' in back, false);
+  });
+});
+
+describe('updatedAt (쓰기 시각 도장, 관리용 필드)', () => {
+  it('경고 없이 변환하고 v2 문서·조립 결과에 옮기지 않는다', () => {
+    const r = toV2(stampedNovel);
+    assert.deepEqual(r.warnings, []);
+    assert.equal('updatedAt' in r.meta.data, false);
+    const back = fromV2(stripWarnings(r));
+    assert.equal('updatedAt' in back, false);
+    assert.deepEqual(
+      diffPaths(normalizeNovel(back), normalizeNovel(stampedNovel)),
+      []
+    );
+  });
+
+  it('도장이 찍힌 meta 문서를 읽어도 조립 결과에 나오지 않는다', () => {
+    const docs = stripWarnings(toV2(stampedNovel));
+    docs.meta.data.updatedAt = stampedNovel.updatedAt;
+    assert.equal('updatedAt' in fromV2(docs), false);
+  });
+
+  it('소설 최상위 updatedAt은 비교에서 빼고, autoRun.updatedAt은 비교한다', () => {
+    const pending = { ...clone(stampedNovel), updatedAt: null };
+    assert.deepEqual(
+      diffPaths(normalizeNovel(pending), normalizeNovel(stampedNovel)),
+      []
+    );
+    const changed = clone(autoRuns);
+    const index = changed.parts.findIndex((part) => part.autoRun);
+    const run = changed.parts[index]?.autoRun;
+    assert.ok(run);
+    run.updatedAt = '2026-02-02T00:00:00.000Z';
+    assert.deepEqual(
+      diffPaths(normalizeNovel(changed), normalizeNovel(autoRuns)),
+      [`.parts[${index}].autoRun.updatedAt`]
     );
   });
 });

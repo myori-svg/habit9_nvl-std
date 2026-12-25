@@ -1,3 +1,5 @@
+import type { Timestamp } from 'firebase/firestore';
+
 export interface StyleRefImage {
   id: string;
   base64: string;
@@ -13,6 +15,13 @@ export interface Novel {
   characters: Character[];
   parts: NovelPart[];
   createdAt: string;
+  // 저장 구조 버전(SA-06). 새 소설은 1로 만든다. 없음(옛 문서)과 1은 똑같이 v1
+  // (문서 1개 + 배열)로 취급하고, 2는 서브컬렉션 구조다. 화면은 이 값을 바꾸지 않는다.
+  schemaVersion?: number;
+  // 마지막 쓰기의 서버 시각(firestore.rules 규칙 0). 읽기 전용 — 읽은 값을 다시 쓰지
+  // 않고, 쓸 때마다 lib/novel-stamp.ts가 새로 넣는다. 도장이 찍히기 전의 옛 문서에는
+  // 없고, 내 쓰기가 서버에 닿기 전의 로컬 스냅샷에서는 null이다.
+  updatedAt?: Timestamp | null;
 }
 
 export interface Character {

@@ -58,6 +58,21 @@ function character(id: string, extra: Partial<Character> = {}): Character {
   };
 }
 
+// schemaVersion: 1이 박힌 v1 소설(새로 만든 소설의 모양) — 합법적인 메타 필드다.
+export const schemaVersionOne: Novel = novel('n-sv1', {
+  schemaVersion: 1,
+  characters: [character('c1')],
+  parts: [part('p1', [question('q1')])],
+});
+
+// 쓰기 시각 도장(updatedAt)이 찍힌 문서를 읽은 모양. 실제 값은 Timestamp 객체다.
+export const stampedNovel: Novel = novel('n-stamped', {
+  schemaVersion: 1,
+  updatedAt: { seconds: 1, nanoseconds: 0 } as unknown as Novel['updatedAt'],
+  characters: [character('c1')],
+  parts: [part('p1', [question('q1')])],
+});
+
 // 챕터 0개(partCount 0, parts: []) + summary 빈 문자열
 export const emptyNovel: Novel = novel('n-empty', { summary: '' });
 
@@ -217,7 +232,9 @@ export function bigNovel(partCount = 1200): Novel {
 
 // 모든 합성 소설(왕복 테스트용)
 export const allFixtures: Novel[] = [
+  stampedNovel,
   emptyNovel,
+  schemaVersionOne,
   noCharacters,
   noQuestions,
   sourceFileNameOnly,

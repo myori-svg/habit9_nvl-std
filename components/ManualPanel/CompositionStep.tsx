@@ -10,6 +10,7 @@ import { useStore } from '@/lib/store';
 import type { Novel } from '@/types';
 import {
   PromptBox,
+  ReselectOption,
   SaveCompositionBox,
   TemplateFallbackNotice,
 } from './shared';
@@ -52,6 +53,9 @@ export default function CompositionStep({
     getPromptedCharacterNames(novel.characters)
   );
 
+  // 복사하거나 글을 적으면 지금 보이는 챕터를 고른 것으로 고정한다.
+  const pinPart = () => setCompPartId((current) => current || compPartId);
+
   return (
     <div>
       {novel.parts.length > 0 ? (
@@ -62,6 +66,7 @@ export default function CompositionStep({
             className="input-field"
             style={{ flex: 1, fontSize: 12 }}
           >
+            {!compPart && <ReselectOption />}
             {novel.parts.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.label}
@@ -87,8 +92,13 @@ export default function CompositionStep({
         label="Gemini에 붙여넣을 프롬프트"
         templateKey="composition"
         appendix={COMPOSITION_OUTPUT_FORMAT_INSTRUCTION}
+        onUse={pinPart}
       />
-      <SaveCompositionBox novel={novel} compPartId={compPartId} />
+      <SaveCompositionBox
+        novel={novel}
+        compPartId={compPartId}
+        onType={pinPart}
+      />
     </div>
   );
 }
