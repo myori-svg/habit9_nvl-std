@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { effectiveSelection } from '@/lib/selection';
+import { useStore } from '@/lib/store';
 import type { Novel } from '@/types';
 import CharInfoStep from './CharInfoStep';
 import CompositionStep from './CompositionStep';
@@ -68,10 +69,21 @@ export default function ManualPanel({ novel }: Props) {
   const [dqChapters, setDqChapters] = useState<string[]>([]);
   const [dqCustomSummary, setDqCustomSummary] = useState('');
 
-  // Step 2
   // 선택 값(compPartId, charPromptName, charImageName, scenePartId)은 사용자가 고른
   // 것만 담는다. 실제 적용 값은 렌더할 때 목록에서 계산한다(effectiveSelection).
-  const [compPartId, setCompPartId] = useState('');
+  // 탭을 옮겨 이 화면이 내려가도 남도록 스토어에 둔다(소설을 바꾸면 비워진다).
+  const { manualPins, setManualPin } = useStore();
+  const { compPartId, charPromptName, charImageName, scenePartId } = manualPins;
+  const setCompPartId = (next: React.SetStateAction<string>) =>
+    setManualPin('compPartId', next);
+  const setCharPromptName = (next: React.SetStateAction<string>) =>
+    setManualPin('charPromptName', next);
+  const setCharImageName = (next: React.SetStateAction<string>) =>
+    setManualPin('charImageName', next);
+  const setScenePartId = (next: React.SetStateAction<string>) =>
+    setManualPin('scenePartId', next);
+
+  // Step 2
   const [compCustomDQ, setCompCustomDQ] = useState('');
 
   // Step 0
@@ -79,17 +91,14 @@ export default function ManualPanel({ novel }: Props) {
   const [charExtractInput, setCharExtractInput] = useState('');
   const [extractedChars, setExtractedChars] = useState<string[]>([]);
   const [charInfoNames, setCharInfoNames] = useState<string[]>([]);
-  const [charPromptName, setCharPromptName] = useState('');
   // null이면 아직 직접 입력하지 않은 것 — 선택된 캐릭터의 정보를 따라간다.
   const [charPromptInfo, setCharPromptInfo] = useState<string | null>(null);
-  const [charImageName, setCharImageName] = useState('');
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState('');
   const [uploading, setUploading] = useState(false);
   const [uploadDone, setUploadDone] = useState(false);
 
   // Step 3
-  const [scenePartId, setScenePartId] = useState('');
   const [sceneDQId, setSceneDQId] = useState('');
   const [sceneComposition, setSceneComposition] = useState('');
   const [sceneCharIds, setSceneCharIds] = useState<string[]>([]);
@@ -127,19 +136,15 @@ export default function ManualPanel({ novel }: Props) {
     }
     setDqChapters([]);
     setDqCustomSummary('');
-    setCompPartId('');
     setCompCustomDQ('');
     setCharExtractInput('');
     setExtractedChars([]);
     setCharInfoNames([]);
-    setCharPromptName('');
     setCharPromptInfo(null);
-    setCharImageName('');
     setImageFile(null);
     setImagePreview('');
     setUploading(false);
     setUploadDone(false);
-    setScenePartId('');
     setSceneDQId('');
     setSceneComposition('');
     setSceneCharIds([]);

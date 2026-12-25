@@ -1,3 +1,4 @@
+import type { SetStateAction } from 'react';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type {
@@ -30,7 +31,7 @@ import {
 import { novelRepo } from './novel-repo';
 import type { NovelDocUpdate } from './novel-tx';
 import { type PromptTemplateKey, validatePromptTemplate } from './prompts';
-import { restoreSelection } from './selection';
+import { type ManualPins, NO_MANUAL_PINS, restoreSelection } from './selection';
 
 // 서버(구독)가 마지막으로 알려준 소설. 저장이 실패했거나 아무것도 쓰지 않았을 때
 // 화면 값을 이 값 기준으로 맞춘다.
@@ -187,6 +188,13 @@ interface AppStore {
     template: string
   ) => Promise<void>;
   resetPromptTemplate: (key: PromptTemplateKey) => Promise<void>;
+
+  // Manual Mode의 저장 대상 선택. localStorage에는 남기지 않는다(partialize 제외).
+  manualPins: ManualPins;
+  setManualPin: <K extends keyof ManualPins>(
+    key: K,
+    next: SetStateAction<ManualPins[K]>
+  ) => void;
 
   grammarJobs: GrammarJob[];
   stopGrammarRun: (jobId: string) => Promise<void>;
@@ -478,6 +486,15 @@ export const useStore = create<AppStore>()(
         await fbDeletePromptTemplate(key);
       },
 
+      manualPins: NO_MANUAL_PINS,
+      setManualPin: (key, next) =>
+        set((s) => ({
+          manualPins: {
+            ...s.manualPins,
+            [key]: typeof next === 'function' ? next(s.manualPins[key]) : next,
+          },
+        })),
+
       // 작업 기록은 서버가 쓰는 값이라 로컬 state를 먼저 고치지 않고, 저장 후
       // 구독으로 들어오는 갱신을 그대로 따른다.
       grammarJobs: [],
@@ -582,3 +599,10 @@ export const useStore = create<AppStore>()(
     }
   )
 );
+
+// 소설이 바뀌는 모든 경로(선택·생성·삭제)에서 이전 소설의 저장 대상을 비운다.
+useStore.subscribe((state, prev) => {
+  if (state.activeNovelId !== prev.activeNovelId) {
+    useStore.setState({ manualPins: NO_MANUAL_PINS });
+  }
+});

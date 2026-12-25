@@ -13,7 +13,12 @@ import {
   validatePromptTemplate,
 } from '@/lib/prompts';
 import { describeSaveError } from '@/lib/save-error';
-import { effectiveSelection } from '@/lib/selection';
+import {
+  effectiveInfoTarget,
+  type InfoTarget,
+  infoTargetOnPromptUse,
+  NO_INFO_TARGET,
+} from '@/lib/selection';
 import { useStore } from '@/lib/store';
 import type { Novel } from '@/types';
 
@@ -787,20 +792,21 @@ export function SaveCharInfoBox({
   pinRef,
 }: {
   novel: Novel;
-  // 위 프롬프트를 복사할 때 저장 대상을 고정할 수 있게 함수를 넘겨 둔다.
-  pinRef: React.RefObject<() => void>;
+  // 위 프롬프트를 복사할 때 저장 대상을 정할 수 있게 함수를 넘겨 둔다. 인자는 그
+  // 프롬프트에 담긴 캐릭터 이름이다.
+  pinRef: React.RefObject<(ticked: string[]) => void>;
 }) {
-  const { updateCharacter } = useStore();
-  const [selectedName, setCharName] = useState('');
-  const target = effectiveSelection(
-    novel.characters,
-    selectedName,
-    (c) => c.name
-  );
+  const { updateCharacter, manualPins, setManualPin } = useStore();
+  const pin = manualPins.charInfo;
+  const setPin = (next: React.SetStateAction<InfoTarget>) =>
+    setManualPin('charInfo', next);
+  const target = effectiveInfoTarget(novel.characters, pin.name, (c) => c.name);
   const charName = target?.name ?? '';
-  const pinTarget = () => setCharName((current) => current || charName);
-  pinRef.current = pinTarget;
   const [value, setValue] = useState('');
+  pinRef.current = (ticked) =>
+    setPin((current) =>
+      infoTargetOnPromptUse(current, ticked, value.trim() !== '')
+    );
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
@@ -810,9 +816,12 @@ export function SaveCharInfoBox({
   const handleSave = async () => {
     if (!value.trim() || saving) return;
     const submitted = value;
+    const submittedPin = pin;
     const char = novel.characters.find((c) => c.name === charName);
     if (!char) {
-      setSaveError(NO_TARGET_MESSAGE);
+      setSaveError(
+        pin.name ? NO_TARGET_MESSAGE : '저장할 캐릭터를 선택해 주세요'
+      );
       return;
     }
     setSaving(true);
@@ -822,6 +831,11 @@ export function SaveCharInfoBox({
       setSaved(true);
       setTimeout(() => {
         setSaved(false);
+        // 다음 결과가 방금 저장한 캐릭터를 덮어쓰지 않도록 대상을 비운다. 그 사이
+        // 직접 고른 것이 있으면 둔다.
+        setPin((current) =>
+          current === submittedPin ? NO_INFO_TARGET : current
+        );
         setValue((current) => (current === submitted ? '' : current));
       }, 1500);
     } catch (e) {
@@ -836,11 +850,22 @@ export function SaveCharInfoBox({
       <div style={saveLabelStyle}>캐릭터 정보 저장</div>
       <select
         value={charName}
-        onChange={(e) => setCharName(e.target.value)}
+        onChange={(e) => {
+          const name = e.target.value;
+          setPin((current) => ({ ...current, name, byUser: true }));
+          setSaveError('');
+        }}
         className="input-field"
         style={{ fontSize: 12, marginBottom: 8 }}
       >
-        {!target && <ReselectOption />}
+        {!target &&
+          (pin.name ? (
+            <ReselectOption />
+          ) : (
+            <option value="" disabled>
+              — 저장할 캐릭터를 선택해 주세요 —
+            </option>
+          ))}
         {novel.characters.map((c) => (
           <option key={c.id} value={c.name}>
             {c.name}
@@ -852,7 +877,11 @@ export function SaveCharInfoBox({
         value={value}
         onChange={(e) => {
           setValue(e.target.value);
-          pinTarget();
+          // 캐릭터가 한 명뿐이라 정해진 대상은 고정해 둔다(그 캐릭터가 지워졌을 때
+          // 다른 캐릭터로 옮겨 가지 않게).
+          if (!pin.name && charName) {
+            setPin((current) => ({ ...current, name: charName }));
+          }
         }}
         placeholder="Gemini에서 생성된 캐릭터 정보를 붙여넣기"
         style={{ fontSize: 12, minHeight: 80, marginBottom: 8 }}
@@ -861,7 +890,7 @@ export function SaveCharInfoBox({
         type="button"
         className="btn-primary btn-sm"
         onClick={handleSave}
-        disabled={!value.trim() || saving}
+        disabled={!value.trim() || saved || saving}
         style={{
           display: 'flex',
           alignItems: 'center',
