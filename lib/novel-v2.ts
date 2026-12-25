@@ -31,6 +31,9 @@ import {
   versionOf,
 } from './novel-tx.ts';
 
+// 새 소설의 저장 구조. 파일럿 이전이 통과하면 2로 바꾼다(SA-06 S3-8).
+export const NEW_NOVEL_SCHEMA_VERSION: 1 | 2 = 1;
+
 export const MAX_TRANSACTION_WRITES = 500;
 const DELETE_CHUNK = 450;
 const ATTEMPTS = 10;
@@ -387,6 +390,30 @@ export async function runV2Write(
         throw new Error('다른 변경이 계속돼서 저장하지 못했어요');
     }
   }
+}
+
+// ── 새 소설 ───────────────────────────────────────────────────────
+
+// novel은 저장할 값만 남긴 것(persistedNewNovel). v1은 createV1(문서 하나)로 만들고,
+// v2는 meta와 하위 문서를 트랜잭션 하나로 만들어 일부만 생기지 않게 한다.
+export async function createNovel(
+  db: V2Db,
+  novel: Novel,
+  version: 1 | 2,
+  createV1: (novel: Novel) => Promise<void>
+): Promise<void> {
+  if (version === 1) return createV1(novel);
+  const { meta } = toV2(novel);
+  const all = items(novel.id, novel);
+  const docs = [...all.characters, ...all.parts, ...all.questions];
+  if (docs.length >= MAX_TRANSACTION_WRITES)
+    throw new Error(
+      `한 번에 저장할 수 있는 양(${MAX_TRANSACTION_WRITES}개)을 넘었어요`
+    );
+  await db.transaction(async (tx) => {
+    tx.create([novel.id], stripUndefined(meta.data) as unknown as Rec);
+    for (const d of docs) tx.create(d.path, stripUndefined(d.data));
+  });
 }
 
 // ── 최상위 필드·삭제 (v1·v2 공통) ──────────────────────────────────

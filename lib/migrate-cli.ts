@@ -1,8 +1,9 @@
-// migrate-novel · rollback-novel 스크립트의 공통 실행부 (SA-06 S2).
+// migrate-novel · rollback-novel · migrate-all 스크립트의 공통 실행부 (SA-06 S2·S3).
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { loadDump } from './dump-files.ts';
+import { migrateAll, readBulkOptions, type TakenDump } from './migrate-bulk.ts';
 import {
   abortFreeze,
   DEFAULT_WAIT_MS,
@@ -76,9 +77,6 @@ export async function runCli(
   // 인자를 확인한 뒤에만 부른다(운영 DB 설정은 여기서 불러온다).
   open: () => Promise<{ store: MigrateStore; close(): Promise<void> }>
 ): Promise<void> {
-  // 터미널이 닫혀(SIGHUP) 출력이 실패해도 동결 해제는 끝까지 한다.
-  process.stdout.on('error', () => {});
-  process.stderr.on('error', () => {});
   let parsed: ReturnType<typeof readOptions>;
   try {
     parsed = readOptions(kind, argv);
@@ -88,6 +86,29 @@ export async function runCli(
     return;
   }
 
+  await withStore(open, async (store, newDeps) => {
+    const deps = newDeps();
+    if (parsed.status) await reportStatus(store, deps);
+    else if (parsed.abort !== undefined) {
+      await abortFreeze(store, deps, parsed.abort);
+    } else {
+      const run = kind === 'migrate' ? migrateNovel : rollbackNovel;
+      await run(store, deps, parsed.novelId as string, parsed.options);
+    }
+  });
+}
+
+type Open = () => Promise<{ store: MigrateStore; close(): Promise<void> }>;
+
+// 종료 신호를 동결 정리로 바꾸고, 저장소를 열어 work를 실행한 뒤 프로세스를 끝낸다.
+// newDeps는 실행 id가 새로운 Deps를 만든다(소설마다 하나).
+async function withStore(
+  open: Open,
+  work: (store: MigrateStore, newDeps: () => Deps) => Promise<void>
+): Promise<void> {
+  // 터미널이 닫혀(SIGHUP) 출력이 실패해도 동결 해제는 끝까지 한다.
+  process.stdout.on('error', () => {});
+  process.stderr.on('error', () => {});
   const controller = new AbortController();
   for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
     // 여러 번 받아도 정리가 끝날 때까지 종료하지 않는다(강제 종료는 SIGKILL).
@@ -96,26 +117,19 @@ export async function runCli(
       controller.abort();
     });
   }
-  const deps: Deps = {
+  const newDeps = (): Deps => ({
     runId: randomUUID(),
     now: Date.now,
     sleep: (ms, signal) => delay(ms, undefined, { signal }),
     signal: controller.signal,
     log: (line) => console.log(line),
-  };
+  });
 
   let close = async () => {};
   try {
     const opened = await open();
     close = opened.close;
-    const { store } = opened;
-    if (parsed.status) await reportStatus(store, deps);
-    else if (parsed.abort !== undefined) {
-      await abortFreeze(store, deps, parsed.abort);
-    } else {
-      const run = kind === 'migrate' ? migrateNovel : rollbackNovel;
-      await run(store, deps, parsed.novelId as string, parsed.options);
-    }
+    await work(opened.store, newDeps);
     process.exitCode = 0;
   } catch (e) {
     console.error(
@@ -127,4 +141,26 @@ export async function runCli(
     await Promise.race([close().catch(() => {}), delay(5000)]);
     process.exit();
   }
+}
+
+export async function runBulkCli(
+  argv: string[],
+  open: Open,
+  // 새 덤프를 떠서 읽어 온다. 저장소를 연 뒤에만 부른다.
+  dumper: (base: string | undefined) => () => Promise<TakenDump>
+): Promise<void> {
+  let parsed: ReturnType<typeof readBulkOptions>;
+  try {
+    parsed = readBulkOptions(argv);
+  } catch (e) {
+    console.error((e as Error).message);
+    process.exitCode = 2;
+    return;
+  }
+  await withStore(open, async (store, newDeps) => {
+    await migrateAll(store, newDeps, {
+      ...parsed.options,
+      takeDump: dumper(parsed.base),
+    });
+  });
 }

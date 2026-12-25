@@ -45,16 +45,6 @@ const GRAMMAR_JOBS = 'grammarJobs';
 
 // ── Novel CRUD ───────────────────────────────────────────────────
 
-export async function fetchNovels(): Promise<Novel[]> {
-  const snap = await getDocs(
-    query(collection(db, NOVELS), orderBy('createdAt', 'desc'))
-  );
-  const novels = await Promise.all(
-    snap.docs.map((d) => resolveNovel(d.id, d.data() as Novel))
-  );
-  return novels.filter((n) => n !== null);
-}
-
 // 제목이 맞는 소설 하나만 조립한다. 다른 소설이 읽히지 않아도 영향을 받지 않는다.
 export async function fetchNovelByTitle(
   matches: (title: string) => boolean

@@ -84,3 +84,13 @@ export function infoTargetOnPromptUse(
     ? current
     : { name, byUser: false, promptName: name };
 }
+
+// 소설을 지운 뒤의 선택. 선택하지 않은 소설을 지우면 그대로 둔다.
+export function selectionAfterDelete(
+  novels: readonly { id: string }[],
+  activeId: string | null,
+  deletedId: string
+): string | null {
+  if (activeId !== deletedId) return activeId;
+  return novels.find((n) => n.id !== deletedId)?.id ?? null;
+}

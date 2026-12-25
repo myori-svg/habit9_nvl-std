@@ -16,117 +16,57 @@ import {
   subscribeGrammarJobs,
   subscribePromptTemplates,
 } from './firestore';
-import type { NovelStatus } from './novel-assemble';
+import {
+  hasDetail,
+  type NovelStatus,
+  type NovelSubscription,
+} from './novel-assemble';
 import {
   applyAddPartsLocal,
   applyCharacterChangesLocal,
   applySetPartDQsLocal,
   applyUpdateDQLocal,
   type CharacterChanges,
-  canResyncAfterWrite,
-  carryStyleRefImages,
-  createPendingQueue,
   type NovelMetaPatch,
-  type PendingHandle,
-  type WriteReceipt,
 } from './novel-mutations';
+import { createNovelPersister } from './novel-persist';
 import { novelRepo } from './novel-repo';
+import {
+  connectNovels,
+  followSelection,
+  type ListStatus,
+} from './novel-wiring';
 import { type PromptTemplateKey, validatePromptTemplate } from './prompts';
-import { type ManualPins, NO_MANUAL_PINS, restoreSelection } from './selection';
+import {
+  type ManualPins,
+  NO_MANUAL_PINS,
+  restoreSelection,
+  selectionAfterDelete,
+} from './selection';
 
-// 서버(구독)가 마지막으로 알려준 소설. 저장이 실패했거나 아무것도 쓰지 않았을 때
-// 화면 값을 이 값 기준으로 맞춘다.
-const lastServerNovels = new Map<string, Novel>();
+const persister = createNovelPersister(
+  () => useStore.getState(),
+  (update) => useStore.setState((s) => ({ novels: update(s.novels) })),
+  (lostSaveError) => useStore.setState({ lostSaveError })
+);
+const persistWrite = persister.persist;
 
-// 저장 중(트랜잭션 진행 중)인 낙관적 변경. Firestore 트랜잭션은 SDK의 로컬 지연
-// 보정이 없어서, 저장 도중 도착한 구독 스냅샷(아직 변경이 없는 서버 값)이 화면의
-// 변경을 잠깐 덮어쓴다. 그래서 저장이 끝나기 전까지만 스냅샷 위에 다시 얹는다
-// (rebasePending). 끝나는 순간(성공·실패·쓴 게 없음) 항목을 지운다 — 끝난 변경을
-// 이후 스냅샷에 다시 얹으면 그 사이 다른 사람이 바꾼 같은 필드를 낡은 값으로
-// 덮어쓰기 때문이다.
-const pending = createPendingQueue();
-
-type SetState = (fn: (s: AppStore) => Partial<AppStore>) => void;
-
-// 완성본이 아직 없거나 구독이 끊긴 소설(status)은 저장하지 않는다.
-export const NOT_READY_MESSAGE =
-  '소설을 아직 다 불러오지 못했어요. 잠시 뒤에 다시 시도하거나 새로고침해 주세요';
-
-// 소설 하나의 화면 값을 "마지막 서버 값 + 저장 중인 변경"으로 맞춘다. 서버 값을
-// 아직 모르면 fallback(없으면 그대로 둔다).
-function resyncNovel(set: SetState, novelId: string, fallback?: Novel): void {
-  const server = lastServerNovels.get(novelId);
-  const base = server ? pending.rebase(server) : fallback;
-  if (!base) return;
-  set((s) => ({
-    novels: s.novels.map((n) =>
-      n.id === novelId ? { ...base, styleRefImages: n.styleRefImages } : n
-    ),
-  }));
-}
-
-// 화면은 낙관적으로 먼저 고치고(apply), 저장은 novel-repo가 서버 최신 문서 기준으로
-// 한다(write). 트랜잭션 쓰기는 쓴 필드를 돌려주면(written) 끝난 뒤 구독 스냅샷이
-// 그것을 이미 담고 있거나 아무것도 쓰지 않았을 때 화면을 서버 값에 맞춘다.
-// 저장이 실패하면(예: 오프라인 — 트랜잭션은 큐에 쌓이지 않고 재시도 끝에 실패한다,
-// 또는 저장 대상이 서버에서 바뀌어 없어짐) 콘솔에 남기고 화면을 서버 값으로
-// 되돌린 뒤(서버 값을 모르면 변경 직전 값으로) 오류를 그대로 던진다. 호출한
-// 컴포넌트가 try/catch로 자기 오류 표시에 보여준다.
-// apply가 없으면 화면은 건드리지 않는다(호출한 쪽이 직접 반영).
-async function persistWrite<T>(
-  set: SetState,
-  novelId: string,
-  write: () => Promise<T>,
-  {
-    apply,
-    revert = true,
-    written,
-  }: {
-    apply?: (n: Novel) => Novel;
-    revert?: boolean;
-    written?: (result: T) => WriteReceipt | null;
-  } = {}
-): Promise<T> {
-  if (useStore.getState().novelStatus[novelId])
-    throw new Error(NOT_READY_MESSAGE);
-  let entry: PendingHandle | null = null;
-  let before: Novel | undefined;
-  if (apply) {
-    entry = pending.add(novelId, apply);
-    set((s) => ({
-      novels: s.novels.map((n) => {
-        if (n.id !== novelId) return n;
-        before = n;
-        return apply(n);
-      }),
-    }));
-  }
-  const drop = () => {
-    if (entry) pending.remove(entry);
-  };
-  let result: T;
-  try {
-    result = await write();
-  } catch (e) {
-    console.error('[store] 소설 저장 실패', novelId, e);
-    drop();
-    if (revert) resyncNovel(set, novelId, before);
-    throw e;
-  }
-  drop();
-  if (entry && written) {
-    // 쓴 게 없거나 스냅샷이 이미 담았으면 서버 값이 곧 정답이다. 아직 스냅샷이
-    // 안 왔으면 낙관적 값을 그대로 두고 그 스냅샷을 기다린다.
-    if (canResyncAfterWrite(lastServerNovels.get(novelId), written(result)))
-      resyncNovel(set, novelId);
-  }
-  return result;
-}
+let subscription: NovelSubscription | null = null;
 
 interface AppStore {
   novels: Novel[];
-  // 다 불러오지 못한 소설만 담는다(lib/novel-assemble.ts).
+  // 상세를 다 갖고 있지 않은 소설만 담는다(lib/novel-assemble.ts). 그런 소설의
+  // characters·parts는 비어 있어도 "없음"이 아니다.
   novelStatus: Record<string, NovelStatus>;
+  // 그런 소설의 챕터 수.
+  partCounts: Record<string, number>;
+  // 소설 목록을 받았는지.
+  listStatus: ListStatus;
+  // 화면이 사라진 뒤 실패한 저장의 안내.
+  lostSaveError: string;
+  clearLostSaveError: () => void;
+  // 여러 번 나눠 저장하는 작업의 시작. 돌려받은 함수에 실패를 알린다.
+  watchSave: (novelId: string) => (error: unknown) => void;
   activeNovelId: string | null;
   setActiveNovel: (id: string) => void;
   addNovel: (novel: Novel) => Promise<void>;
@@ -216,6 +156,11 @@ export const useStore = create<AppStore>()(
     (set, get) => ({
       novels: [],
       novelStatus: {},
+      partCounts: {},
+      listStatus: 'loading',
+      lostSaveError: '',
+      clearLostSaveError: () => set({ lostSaveError: '' }),
+      watchSave: (novelId) => persister.watch(novelId),
       activeNovelId: null,
 
       setActiveNovel: (id) => set({ activeNovelId: id }),
@@ -247,7 +192,7 @@ export const useStore = create<AppStore>()(
       // 문서를 다시 읽어 바뀐 부분만 반영한다. 그래서 연달아 호출해도 앞 변경이
       // 사라지지 않고, 서버가 방금 쓴 장면 이미지·autoRun도 덮어쓰지 않는다.
       updateNovel: async (id, data) => {
-        await persistWrite(set, id, () => novelRepo.updateMeta(id, data), {
+        await persistWrite(id, () => novelRepo.updateMeta(id, data), {
           apply: (n) => ({ ...n, ...data }),
           written: (r) => r,
         });
@@ -302,11 +247,13 @@ export const useStore = create<AppStore>()(
 
       deleteNovel: async (id) => {
         const previousId = get().activeNovelId;
-        const fallbackId = get().novels.find((n) => n.id !== id)?.id ?? null;
+        const fallbackId = selectionAfterDelete(get().novels, previousId, id);
+        const keep = persister.removing(id);
         set({ activeNovelId: fallbackId });
         try {
           await novelRepo.remove(id);
         } catch (e) {
+          keep();
           console.error('[store] 소설 삭제 실패', id, e);
           set((s) => ({
             activeNovelId: restoreSelection(
@@ -325,7 +272,6 @@ export const useStore = create<AppStore>()(
 
       changeCharacters: async (novelId, changes) => {
         await persistWrite(
-          set,
           novelId,
           () => novelRepo.changeCharacters(novelId, changes),
           {
@@ -340,7 +286,6 @@ export const useStore = create<AppStore>()(
 
       replaceSetupResult: async (novelId, result) => {
         await persistWrite(
-          set,
           novelId,
           () => novelRepo.replaceSetupResult(novelId, result),
           { apply: (n) => ({ ...n, ...result }), written: (r) => r }
@@ -368,7 +313,6 @@ export const useStore = create<AppStore>()(
         // 업로드 후 서버 최신 캐릭터에 imageUrl만 반영한다(다른 필드·캐릭터는 그대로).
         // 실패해도 위에서 먼저 반영한 in-memory 이미지는 되돌리지 않는다.
         const url = await persistWrite(
-          set,
           novelId,
           () => novelRepo.saveCharacterImage(novelId, charId, base64, mime),
           { revert: false }
@@ -380,7 +324,6 @@ export const useStore = create<AppStore>()(
 
       updateDQ: async (novelId, partId, dqId, data) => {
         await persistWrite(
-          set,
           novelId,
           () => novelRepo.updateQuestion(novelId, partId, dqId, data),
           {
@@ -401,7 +344,6 @@ export const useStore = create<AppStore>()(
           compositionPrompt: q.compositionPrompt ?? '',
         }));
         await persistWrite(
-          set,
           novelId,
           () => novelRepo.replaceQuestions(novelId, partId, newDQs),
           {
@@ -426,7 +368,6 @@ export const useStore = create<AppStore>()(
           discussionQuestions: [],
         }));
         await persistWrite(
-          set,
           novelId,
           () => novelRepo.addParts(novelId, newParts),
           {
@@ -441,7 +382,6 @@ export const useStore = create<AppStore>()(
 
       deleteParts: async (novelId, partIds) => {
         await persistWrite(
-          set,
           novelId,
           () => novelRepo.deleteParts(novelId, partIds),
           {
@@ -519,21 +459,18 @@ export const useStore = create<AppStore>()(
         if (existing) existing();
         if (existingPrompt) existingPrompt();
         if (existingGrammar) existingGrammar();
-        const unsub = novelRepo.subscribe(({ novels, status }) => {
-          const complete = (n: Novel) =>
-            status[n.id] !== 'loading' && status[n.id] !== 'error';
-          lastServerNovels.clear();
-          for (const n of novels.filter(complete))
-            lastServerNovels.set(n.id, n);
-          // 아직 저장 중인(끝나지 않은) 낙관적 변경만 스냅샷 위에 다시 얹는다.
-          set((s) => ({
-            novelStatus: status,
-            novels: carryStyleRefImages(
-              novels.map((n) => (complete(n) ? pending.rebase(n) : n)),
-              s.novels
-            ),
-          }));
-        });
+        set({ listStatus: 'loading' });
+        subscription = connectNovels(
+          novelRepo.subscribe,
+          get().activeNovelId,
+          (state, listStatus) =>
+            set((s) => ({
+              ...persister.snapshot(state, s.novels),
+              listStatus,
+            })),
+          () => set({ listStatus: 'error' })
+        );
+        const unsub = subscription.stop;
         const promptUnsub = subscribePromptTemplates((promptTemplates) =>
           set({ promptTemplates })
         );
@@ -551,10 +488,15 @@ export const useStore = create<AppStore>()(
         const { unsubscribe, promptUnsubscribe, grammarUnsubscribe } = get();
         if (unsubscribe) {
           unsubscribe();
-          set({ unsubscribe: null, novelStatus: {} });
-          // 구독이 끝나면 서버 값 기억과 저장 중 항목도 의미가 없다.
-          lastServerNovels.clear();
-          pending.clear();
+          subscription = null;
+          // 상세가 없는 자리표시 소설은 status를 비우면 완성본처럼 보이므로 함께 버린다.
+          set((s) => ({
+            unsubscribe: null,
+            novels: s.novels.filter((n) => hasDetail(s.novelStatus[n.id])),
+            novelStatus: {},
+            partCounts: {},
+          }));
+          persister.reset();
         }
         if (promptUnsubscribe) {
           promptUnsubscribe();
@@ -583,11 +525,7 @@ export const useStore = create<AppStore>()(
         activeNovelId: state.activeNovelId,
         history: state.history.map((h) => ({ ...h, imageBase64: undefined })),
         novels: state.novels
-          .filter(
-            (n) =>
-              state.novelStatus[n.id] !== 'loading' &&
-              state.novelStatus[n.id] !== 'error'
-          )
+          .filter((n) => persister.cacheable(n.id, state.novelStatus[n.id]))
           .map((n) => ({
             ...n,
             styleRefImages: undefined,
@@ -626,5 +564,12 @@ export const useStore = create<AppStore>()(
 useStore.subscribe((state, prev) => {
   if (state.activeNovelId !== prev.activeNovelId) {
     useStore.setState({ manualPins: NO_MANUAL_PINS });
+    persister.switched();
+    followSelection(
+      subscription,
+      state.activeNovelId,
+      prev.activeNovelId,
+      typeof window === 'undefined' ? undefined : window
+    );
   }
 });

@@ -8,6 +8,7 @@ import SettingsModal from '@/components/SettingsModal';
 import SetupPanel from '@/components/SetupPanel';
 import Sidebar from '@/components/Sidebar';
 import WorkPanel from '@/components/WorkPanel';
+import { hasDetail } from '@/lib/novel-assemble';
 import { useStore } from '@/lib/store';
 
 type Tab = 'work' | 'manual' | 'history' | 'grammar';
@@ -20,7 +21,14 @@ function readTabFromUrl(): Tab | null {
 }
 
 export default function Home() {
-  const { activeNovelId, novels, novelStatus } = useStore();
+  const {
+    activeNovelId,
+    novels,
+    novelStatus,
+    listStatus,
+    lostSaveError,
+    clearLostSaveError,
+  } = useStore();
   const [tab, setTab] = useState<Tab>('manual');
   // URL ?tab= 과 동기화 (새로고침·공유·뒤로가기 지원)
   useEffect(() => {
@@ -171,15 +179,34 @@ export default function Home() {
               최신 내용을 받지 못해 저장할 수 없어요. 새로고침해 주세요
             </div>
           )}
+          {listStatus === 'error' && activeTab !== 'grammar' && (
+            <div className="alert-error" style={{ marginBottom: 16 }}>
+              소설 목록을 불러오지 못했어요. 새로고침해 주세요
+            </div>
+          )}
+          {lostSaveError && (
+            <div className="alert-error" style={{ marginBottom: 16 }}>
+              {lostSaveError}{' '}
+              <button type="button" onClick={clearLostSaveError}>
+                닫기
+              </button>
+            </div>
+          )}
           {activeTab === 'grammar' ? (
             <GrammarPanel />
           ) : !novel ? (
-            <EmptyState />
-          ) : status === 'loading' || status === 'error' ? (
+            listStatus === 'ready' ? (
+              <EmptyState />
+            ) : listStatus === 'loading' ? (
+              <p style={{ textAlign: 'center', opacity: 0.6 }}>
+                소설을 불러오는 중…
+              </p>
+            ) : null
+          ) : !hasDetail(status) ? (
             <p style={{ textAlign: 'center', opacity: 0.6 }}>
-              {status === 'loading'
-                ? '소설을 불러오는 중…'
-                : '소설을 불러오지 못했어요. 새로고침해 주세요'}
+              {status === 'error'
+                ? '소설을 불러오지 못했어요. 새로고침해 주세요'
+                : '소설을 불러오는 중…'}
             </p>
           ) : isSetup ? (
             <SetupPanel novel={novel} />

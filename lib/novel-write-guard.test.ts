@@ -37,7 +37,7 @@ const WHOLE_DOC_FILES = [
   'lib/novel-repo.ts',
   'lib/novel-store-v2.ts',
   'scripts/fs-restore.mjs',
-  'scripts/migrate-novel.mjs',
+  'scripts/migrate-store.mjs',
   'scripts/rollback-novel.mjs',
 ];
 const SDK = /^(@?firebase\/firestore)(\/.*)?$/;
@@ -303,7 +303,7 @@ describe('novels 쓰기 도장 가드', () => {
       'scripts/backfill-schema-version.mjs',
       'scripts/fs-restore.mjs',
       'lib/novel-store-v2.ts',
-      'scripts/migrate-novel.mjs',
+      'scripts/migrate-store.mjs',
       'scripts/rollback-novel.mjs',
     ])
       assert.ok(
