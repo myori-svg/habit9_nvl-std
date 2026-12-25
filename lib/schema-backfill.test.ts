@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { DUMP_FORMAT } from './dump-format.ts';
 import {
   backfillInTx,
   checkDumpForApply,
@@ -53,7 +54,7 @@ describe('schemaVersion 백필 판단', () => {
   it('requires a fresh complete dump covering every live novel', () => {
     const now = Date.parse('2026-01-01T01:00:00Z');
     const summary = {
-      format: 2,
+      format: DUMP_FORMAT,
       complete: true,
       project: 'p',
       exportedAt: '2026-01-01T00:40:00Z',

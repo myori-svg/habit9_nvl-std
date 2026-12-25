@@ -30,9 +30,16 @@ const SCAN_DIRS = ['app', 'components', 'lib', 'scripts', 'types'];
 const EXEMPT_COLLECTIONS = ['promptTemplates', 'grammarJobs'];
 const DOC_WRITES = ['setDoc', 'updateDoc', 'addDoc'];
 const STAMP = 'stampNovelWrite';
-// novels 문서를 통째로 쓰는 것(setDoc·addDoc·.set)은 도장이 있어도 여기서만 한다:
-// 새 소설 생성, 그리고 덤프에서 되살리는 복구 스크립트(SA-06 S1.5).
-const WHOLE_DOC_FILES = ['lib/novel-repo.ts', 'scripts/fs-restore.mjs'];
+// novels 아래 문서를 통째로 쓰는 것(setDoc·addDoc·.set)은 도장이 있어도 여기서만 한다:
+// 새 소설 생성, v2 하위 문서 생성(novel-store-v2), 덤프에서 되살리는 복구 스크립트
+// (SA-06 S1.5), 이행·롤백 스크립트(S2).
+const WHOLE_DOC_FILES = [
+  'lib/novel-repo.ts',
+  'lib/novel-store-v2.ts',
+  'scripts/fs-restore.mjs',
+  'scripts/migrate-novel.mjs',
+  'scripts/rollback-novel.mjs',
+];
 const SDK = /^(@?firebase\/firestore)(\/.*)?$/;
 const COMPAT = /^@?firebase\/.*compat/;
 const SKIPPED_FILES = ['scripts/gen-bg.mjs'];
@@ -295,6 +302,9 @@ describe('novels 쓰기 도장 가드', () => {
       'lib/firestore.ts',
       'scripts/backfill-schema-version.mjs',
       'scripts/fs-restore.mjs',
+      'lib/novel-store-v2.ts',
+      'scripts/migrate-novel.mjs',
+      'scripts/rollback-novel.mjs',
     ])
       assert.ok(
         (results.find((r) => r.file === file)?.stamped ?? 0) > 0,
@@ -357,6 +367,9 @@ describe('novels 쓰기 도장 가드', () => {
     'batch method taken as a value': `const b = writeBatch(db); const w = b.set;`,
     subcollection: `setDoc(doc(db, NOVELS, id, 'parts', pid), value);`,
     'write function passed as a value': `const w = updateDoc;`,
+    'nested subcollection update': `updateDoc(doc(db, NOVELS, id, 'parts', pid, 'questions', qid), { text });`,
+    'subcollection addDoc': `addDoc(collection(db, NOVELS, id, 'characters'), value);`,
+    'subcollection ref from a constant': `const ref = doc(db, NOVELS, id, 'parts', pid); runTransaction(db, async (t) => { t.update(ref, { label }); });`,
   })) {
     it(`rejects: ${label}`, () => {
       assert.equal(violations(body), 1);

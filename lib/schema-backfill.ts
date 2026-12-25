@@ -64,7 +64,9 @@ export function checkDumpForApply(
 ): string[] {
   const { summary, novels } = dump;
   const problems: string[] = [];
-  if (summary.format !== DUMP_FORMAT || summary.complete !== true) {
+  if (summary.format !== DUMP_FORMAT) {
+    problems.push('덤프 형식이 옛것이거나 알 수 없어요. 새로 덤프하세요');
+  } else if (summary.complete !== true) {
     problems.push('fs-dump가 끝까지 만든 덤프가 아니에요');
   }
   if (summary.project !== live.project) {

@@ -6,7 +6,6 @@ import { FieldValue, serverTimestamp } from 'firebase/firestore';
 import type { Novel } from '../types/index';
 import { clone, sceneSlots } from './__fixtures__/novel-shapes.ts';
 import {
-  buildMetaUpdate,
   canResyncAfterWrite,
   mutatePartInList,
   persistedNewNovel,
@@ -89,15 +88,6 @@ describe('write payloads', () => {
     const cleaned = persistedNewNovel({ ...baseNovel(), updatedAt: readBack });
     assert.equal('updatedAt' in cleaned, false);
     assertStamped(stampNovelWrite(cleaned));
-  });
-
-  it('meta update: a patch cannot carry updatedAt', () => {
-    const fields = buildMetaUpdate(
-      { title: 't', ...({ updatedAt: readBack } as object) },
-      'DELETE'
-    );
-    assert.deepEqual(fields, { title: 't' });
-    assertStamped(stampNovelWrite(fields ?? {}));
   });
 
   const plans: Record<string, (n: Novel) => MutationPlan> = {

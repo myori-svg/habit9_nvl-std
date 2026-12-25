@@ -57,7 +57,11 @@ function readOptions() {
     apply,
     recreate,
     project: source.summary.project,
-    target: restoreTarget(found),
+    // 버전 2 덤프는 하위 문서로 조립해 v1로 되살린다.
+    target: restoreTarget(found, {
+      ...source.summary,
+      subdocs: source.data.subdocs,
+    }),
     current: currentPath ? loadDump(currentPath) : null,
   };
 }

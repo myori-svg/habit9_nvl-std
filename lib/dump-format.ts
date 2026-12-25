@@ -12,7 +12,9 @@ import {
   vector,
 } from 'firebase/firestore';
 
-export const DUMP_FORMAT = 2;
+// 3부터 novels의 하위 컬렉션을 subdocs.json에 담는다(SA-06 S2). 2도 읽는다.
+export const DUMP_FORMAT = 3;
+export const READABLE_DUMP_FORMATS: readonly number[] = [2, DUMP_FORMAT];
 export const DUMP_COLLECTIONS = [
   'novels',
   'promptTemplates',
@@ -21,7 +23,10 @@ export const DUMP_COLLECTIONS = [
 export type DumpCollection = (typeof DUMP_COLLECTIONS)[number];
 
 export type DumpDoc = { __id: string } & Record<string, unknown>;
-export type DumpData = Record<DumpCollection, DumpDoc[]>;
+// subdocs의 __id는 `novels/{id}/parts/{partId}` 같은 전체 경로.
+export type DumpData = Record<DumpCollection, DumpDoc[]> & {
+  subdocs?: DumpDoc[];
+};
 
 export interface DumpSummary {
   format?: number;

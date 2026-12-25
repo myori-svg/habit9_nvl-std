@@ -44,7 +44,7 @@ function run() {
   const [a, b] = positionals.map((p) => loadDump(p));
   const [before, after] = [a.data, b.data];
   const count = (d) =>
-    `novels ${d.novels.length}, promptTemplates ${d.promptTemplates.length}, grammarJobs ${d.grammarJobs.length}`;
+    `novels ${d.novels.length}, promptTemplates ${d.promptTemplates.length}, grammarJobs ${d.grammarJobs.length}, 하위 문서 ${d.subdocs?.length ?? '없음'}`;
   console.log(`before: ${count(before)}`);
   console.log(`after:  ${count(after)}`);
   console.log(`무시하는 소설 필드: ${allow.join(', ') || '없음'}`);

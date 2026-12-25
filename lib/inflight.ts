@@ -18,3 +18,21 @@ export function createInflightByKey<T>() {
     },
   };
 }
+
+// 같은 키의 작업을 부른 순서대로 하나씩 실행한다. 앞 작업이 실패해도 다음 작업은
+// 실행하고, 뒤에 기다리는 작업이 없으면 키를 비운다.
+export function createSerialByKey() {
+  const tails = new Map<string, Promise<unknown>>();
+  return {
+    has: (key: string) => tails.has(key),
+    run<T>(key: string, start: () => Promise<T>): Promise<T> {
+      const result = (tails.get(key) ?? Promise.resolve()).then(start);
+      const clear = () => {
+        if (tails.get(key) === tail) tails.delete(key);
+      };
+      const tail: Promise<void> = result.then(clear, clear);
+      tails.set(key, tail);
+      return result;
+    },
+  };
+}

@@ -2,10 +2,11 @@ import { after, type NextRequest, NextResponse } from 'next/server';
 import { runAutoPipeline } from '@/lib/auto-run-pipeline';
 import {
   beginAutoRun,
-  fetchNovels,
+  fetchNovelByTitle,
   fetchPart,
   fetchPromptTemplates,
 } from '@/lib/firestore';
+import { NovelFrozenError } from '@/lib/novel-tx';
 import { hasOpenAIKey } from '@/lib/openai-image';
 import type { SceneCharacterInput } from '@/lib/scene-generation';
 import type { AutoRunMode, Novel, NovelPart } from '@/types';
@@ -24,11 +25,10 @@ function isAuthorized(req: NextRequest): boolean {
 }
 
 function findNovelAndPart(
-  novels: Novel[],
+  novel: Novel | null,
   novelTitle: string,
   partLabel: string
 ): { novel: Novel; part: NovelPart } | { error: string } {
-  const novel = novels.find((n) => norm(n.title) === norm(novelTitle));
   if (!novel) return { error: `소설을 찾지 못했어요: ${novelTitle}` };
   const part = novel.parts.find((p) => norm(p.label) === norm(partLabel));
   if (!part) return { error: `챕터를 찾지 못했어요: ${partLabel}` };
@@ -73,21 +73,27 @@ export async function POST(req: NextRequest) {
       { status: 500 }
     );
 
-  const novels = await fetchNovels();
-  const found = findNovelAndPart(novels, novelTitle, partLabel);
+  const target = await fetchNovelByTitle((t) => norm(t) === norm(novelTitle));
+  const found = findNovelAndPart(target, novelTitle, partLabel);
   if ('error' in found)
     return NextResponse.json({ error: found.error }, { status: 404 });
   const { novel, part } = found;
 
   const runId = crypto.randomUUID();
   const now = new Date().toISOString();
-  const outcome = await beginAutoRun(novel.id, part.id, {
-    id: runId,
-    status: 'running',
-    stage: mode === 'full' ? 'questions' : 'images',
-    startedAt: now,
-    updatedAt: now,
-  });
+  let outcome: Awaited<ReturnType<typeof beginAutoRun>>;
+  try {
+    outcome = await beginAutoRun(novel.id, part.id, {
+      id: runId,
+      status: 'running',
+      stage: mode === 'full' ? 'questions' : 'images',
+      startedAt: now,
+      updatedAt: now,
+    });
+  } catch (e) {
+    if (!(e instanceof NovelFrozenError)) throw e;
+    return NextResponse.json({ error: e.message }, { status: 423 });
+  }
   if (outcome === 'not-found')
     return NextResponse.json(
       { error: '소설이나 챕터를 찾지 못했어요' },
