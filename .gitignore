@@ -6,3 +6,6 @@ node_modules/
 tsconfig.tsbuildinfo
 *.docx
 .playwright-cli/
+
+backups/
+*.dump.json
