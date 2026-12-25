@@ -1,5 +1,5 @@
-import { splitCompositionScenes } from '@/lib/output-format';
 import type { AutoRun, DiscussionQuestion, SceneSlot } from '@/types';
+import { splitCompositionScenes } from './output-format.ts';
 
 // 서버 백그라운드 작업이 시간 제한으로 끊기면 실행 기록이 'running'인 채로 남는다.
 // 서버 함수의 최대 실행 시간(app/api/auto-run/route.ts의 maxDuration, 300초)보다

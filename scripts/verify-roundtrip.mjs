@@ -1,5 +1,5 @@
 // 백업 덤프로 SA-06 S0-3 ~ S0-10을 검증한다. 운영 DB·네트워크를 쓰지 않는다.
-// 사용: NVL_BACKUP_DIR=~/Backups/nvl-std-firestore-20261212 yarn verify:roundtrip
+// 사용: 저장소 폴더에서 NVL_BACKUP_DIR=~/Backups/nvl-std-firestore-20261212 npx --yes yarn@1 -s verify:roundtrip
 // 출력에는 ID·개수·차이 경로만 담는다(필드 값은 절대 출력하지 않는다).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
