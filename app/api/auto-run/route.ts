@@ -1,6 +1,7 @@
 import { after, type NextRequest, NextResponse } from 'next/server';
 import { runAutoPipeline } from '@/lib/auto-run-pipeline';
 import { beginAutoRun } from '@/lib/firestore';
+import { NovelFrozenError } from '@/lib/novel-tx';
 import { hasOpenAIKey, type ReferenceImage } from '@/lib/openai-image';
 import type { SceneCharacterInput } from '@/lib/scene-generation';
 import type { AutoRunMode } from '@/types';
@@ -57,13 +58,19 @@ export async function POST(req: NextRequest) {
 
   const runId = crypto.randomUUID();
   const now = new Date().toISOString();
-  const outcome = await beginAutoRun(novelId, partId, {
-    id: runId,
-    status: 'running',
-    stage: mode === 'full' ? 'questions' : 'images',
-    startedAt: now,
-    updatedAt: now,
-  });
+  let outcome: Awaited<ReturnType<typeof beginAutoRun>>;
+  try {
+    outcome = await beginAutoRun(novelId, partId, {
+      id: runId,
+      status: 'running',
+      stage: mode === 'full' ? 'questions' : 'images',
+      startedAt: now,
+      updatedAt: now,
+    });
+  } catch (e) {
+    if (!(e instanceof NovelFrozenError)) throw e;
+    return NextResponse.json({ error: e.message }, { status: 423 });
+  }
   if (outcome === 'not-found')
     return NextResponse.json(
       { error: '소설이나 챕터를 찾지 못했어요' },

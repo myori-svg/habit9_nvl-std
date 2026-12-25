@@ -30,9 +30,9 @@ try {
 }
 
 setTimeout(() => {
-  console.error('시간 초과(2분)');
+  console.error('시간 초과(5분)');
   process.exit(1);
-}, 120_000).unref();
+}, 300_000).unref();
 
 // 인자를 확인한 뒤에만 운영 DB 설정을 불러온다.
 const { db } = await import('../lib/firebase.ts');

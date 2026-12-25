@@ -33,6 +33,9 @@ import {
   stripUndefined,
 } from './novel-mutations';
 import { stampNovelWrite } from './novel-stamp';
+import { v2Db } from './novel-store-v2';
+import { assertWritable, versionOf, withVersion } from './novel-tx';
+import { readNovelV2, readPartV2, runV2Write, type Scope } from './novel-v2';
 import type { PromptTemplateKey } from './prompts';
 
 // ── Collections ──────────────────────────────────────────────────
@@ -46,12 +49,42 @@ export async function fetchNovels(): Promise<Novel[]> {
   const snap = await getDocs(
     query(collection(db, NOVELS), orderBy('createdAt', 'desc'))
   );
-  return snap.docs.map((d) => d.data() as Novel);
+  const novels = await Promise.all(
+    snap.docs.map((d) => resolveNovel(d.id, d.data() as Novel))
+  );
+  return novels.filter((n) => n !== null);
+}
+
+// 제목이 맞는 소설 하나만 조립한다. 다른 소설이 읽히지 않아도 영향을 받지 않는다.
+export async function fetchNovelByTitle(
+  matches: (title: string) => boolean
+): Promise<Novel | null> {
+  const snap = await getDocs(
+    query(collection(db, NOVELS), orderBy('createdAt', 'desc'))
+  );
+  const found = snap.docs.find((d) => {
+    const { title, deleting } = d.data();
+    return !deleting && matches(title ?? '');
+  });
+  return found ? resolveNovel(found.id, found.data() as Novel) : null;
 }
 
 export async function fetchNovel(novelId: string): Promise<Novel | null> {
   const snap = await getDoc(doc(db, NOVELS, novelId));
-  return snap.exists() ? (snap.data() as Novel) : null;
+  return snap.exists() ? resolveNovel(novelId, snap.data() as Novel) : null;
+}
+
+// v1은 문서가 곧 소설이다. v2는 하위 컬렉션을 서버에서 읽어 조립한다(문서에 남은 옛
+// 배열은 쓰지 않는다). 전부 읽지 못하면 던진다. 지우는 중인 소설은 null.
+async function resolveNovel(id: string, data: Novel): Promise<Novel | null> {
+  if ((data as { deleting?: boolean }).deleting) return null;
+  return versionOf(data) === 2 ? readNovelV2(v2Db, id) : data;
+}
+
+// 오래 걸리는 생성을 시작하기 전에 동결 여부를 미리 확인한다(저장할 때 다시 확인한다).
+export async function assertNovelNotFrozen(novelId: string): Promise<void> {
+  const snap = await getDoc(doc(db, NOVELS, novelId));
+  if (snap.exists()) assertWritable(snap.data());
 }
 
 // ── Novel 쓰기 ────────────────────────────────────────────────────
@@ -65,35 +98,52 @@ export async function fetchNovel(novelId: string): Promise<Novel | null> {
 const TRANSACTION_MAX_ATTEMPTS = 10;
 
 // 챕터 하나를 "최신 문서 읽기 → 고치기 → 쓰기"를 트랜잭션으로 묶어 갱신한다.
-// Firestore는 배열 원소를 경로(parts.0.…)로 부분 갱신할 수 없다 — 경로 중간이
+// v1: Firestore는 배열 원소를 경로(parts.0.…)로 부분 갱신할 수 없다 — 경로 중간이
 // 배열이면 그 배열이 통째로 map으로 바뀐다. 그래서 parts 배열 전체를 다시 쓴다.
+// v2: scope에 적은 문서만 읽고 바뀐 필드만 쓴다. mutate가 질문을 보거나 바꾸면 scope에
+// 그 질문(들)이 있어야 한다.
 // mutate가 part를 돌려주지 않으면 쓰지 않고 result만 돌려준다. 문서나 챕터가
-// 없으면 undefined. 쓰기에는 updatedAt 시각 도장을 찍는다(서버 라우트·자동 생성과
-// 화면의 중지 버튼이 모두 이 경로를 거친다).
+// 없으면 undefined. 동결 중이면 NovelFrozenError. 쓰기에는 updatedAt 시각 도장을
+// 찍는다(서버 라우트·자동 생성과 화면의 중지 버튼이 모두 이 경로를 거친다).
 async function updatePart<T>(
   novelId: string,
   partId: string,
-  mutate: (part: NovelPart) => { result: T; part?: NovelPart }
+  mutate: (part: NovelPart) => { result: T; part?: NovelPart },
+  scope: Omit<Scope, 'parts'> = {}
 ): Promise<T | undefined> {
   const ref = doc(db, NOVELS, novelId);
-  return runTransaction(
-    db,
-    async (tx) => {
-      const snap = await tx.get(ref);
-      if (!snap.exists()) return undefined;
-      const novel = snap.data() as Novel;
+  const v1 = () =>
+    runTransaction(
+      db,
+      async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists()) return undefined;
+        assertWritable(snap.data(), 1);
+        const novel = snap.data() as Novel;
+        const outcome = mutatePartInList(novel.parts, partId, mutate);
+        if (!outcome.found) return undefined;
+        if (outcome.parts) {
+          tx.update(
+            ref,
+            stampNovelWrite({ parts: stripUndefined(outcome.parts) })
+          );
+        }
+        return outcome.result;
+      },
+      { maxAttempts: TRANSACTION_MAX_ATTEMPTS }
+    );
+  const v2 = async () => {
+    let result: T | undefined;
+    await runV2Write(v2Db, novelId, { ...scope, parts: [partId] }, (novel) => {
       const outcome = mutatePartInList(novel.parts, partId, mutate);
-      if (!outcome.found) return undefined;
-      if (outcome.parts) {
-        tx.update(
-          ref,
-          stampNovelWrite({ parts: stripUndefined(outcome.parts) })
-        );
-      }
-      return outcome.result;
-    },
-    { maxAttempts: TRANSACTION_MAX_ATTEMPTS }
-  );
+      result = outcome.result;
+      return outcome.parts
+        ? { kind: 'write', update: { parts: outcome.parts } }
+        : { kind: 'noop' };
+    });
+    return result;
+  };
+  return withVersion(1, { v1, v2 });
 }
 
 export async function fetchPart(
@@ -102,6 +152,7 @@ export async function fetchPart(
 ): Promise<NovelPart | null> {
   const snap = await getDoc(doc(db, NOVELS, novelId));
   if (!snap.exists()) return null;
+  if (versionOf(snap.data()) === 2) return readPartV2(v2Db, novelId, partId);
   return (
     (snap.data() as Novel).parts.find((part) => part.id === partId) ?? null
   );
@@ -126,14 +177,19 @@ async function updateSceneImageSlot(
   { runId, requestId }: SceneResultSource
 ): Promise<void> {
   const value: SceneImage = { ...result, requestId };
-  await updatePart(novelId, partId, (part) => {
-    const next = applySceneSlotWrite(part, dqId, slot, value, {
-      runId,
-      isCurrentRun,
-      nowIso: new Date().toISOString(),
-    });
-    return next ? { result: undefined, part: next } : { result: undefined };
-  });
+  await updatePart(
+    novelId,
+    partId,
+    (part) => {
+      const next = applySceneSlotWrite(part, dqId, slot, value, {
+        runId,
+        isCurrentRun,
+        nowIso: new Date().toISOString(),
+      });
+      return next ? { result: undefined, part: next } : { result: undefined };
+    },
+    { question: { partId, id: dqId } }
+  );
 }
 
 export async function saveSceneImage(
@@ -189,16 +245,24 @@ export async function saveGeneratedQuestions(
   runId: string,
   questions: { text: string; compositionPrompt: string }[]
 ): Promise<DiscussionQuestion[] | null> {
-  const saved = await updatePart(novelId, partId, (part) => {
-    const next = applyGeneratedQuestions(part, runId, questions, {
-      isCurrentRun,
-      newId: () => crypto.randomUUID(),
-      nowIso: new Date().toISOString(),
-    });
-    return next
-      ? { result: next.questions, part: next.part }
-      : { result: null };
-  });
+  // 트랜잭션이 다시 돌아도 같은 id를 쓴다.
+  const ids = questions.map(() => crypto.randomUUID());
+  const saved = await updatePart(
+    novelId,
+    partId,
+    (part) => {
+      let index = 0;
+      const next = applyGeneratedQuestions(part, runId, questions, {
+        isCurrentRun,
+        newId: () => ids[index++],
+        nowIso: new Date().toISOString(),
+      });
+      return next
+        ? { result: next.questions, part: next.part }
+        : { result: null };
+    },
+    { questionsOf: [partId] }
+  );
   return saved ?? null;
 }
 

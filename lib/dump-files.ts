@@ -14,6 +14,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import {
   DUMP_COLLECTIONS,
+  type DumpCollection,
   type DumpData,
   type DumpSummary,
 } from './dump-format.ts';
@@ -87,6 +88,7 @@ export function writeDump(
   mkdirSync(partial, { mode: 0o700 });
   chmodSync(partial, 0o700);
   for (const c of DUMP_COLLECTIONS) writeJson(partial, `${c}.json`, data[c]);
+  if (data.subdocs) writeJson(partial, 'subdocs.json', data.subdocs);
   writeJson(partial, '_summary.json', summary);
   renameSync(partial, final);
   return final;
@@ -112,7 +114,12 @@ export function loadDump(path: string): {
   }
   const summary = readJson(join(dir, '_summary.json')) as DumpSummary;
   const data = {} as DumpData;
-  for (const c of DUMP_COLLECTIONS) {
+  const names: (DumpCollection | 'subdocs')[] = [...DUMP_COLLECTIONS];
+  // 옛 덤프(형식 2 이하)에는 subdocs.json이 없다.
+  if ((summary.format ?? 0) >= 3 || existsSync(join(dir, 'subdocs.json'))) {
+    names.push('subdocs');
+  }
+  for (const c of names) {
     const docs = readJson(join(dir, `${c}.json`));
     if (
       !Array.isArray(docs) ||

@@ -16,6 +16,7 @@ import {
   subscribeGrammarJobs,
   subscribePromptTemplates,
 } from './firestore';
+import type { NovelStatus } from './novel-assemble';
 import {
   applyAddPartsLocal,
   applyCharacterChangesLocal,
@@ -27,9 +28,9 @@ import {
   createPendingQueue,
   type NovelMetaPatch,
   type PendingHandle,
+  type WriteReceipt,
 } from './novel-mutations';
 import { novelRepo } from './novel-repo';
-import type { NovelDocUpdate } from './novel-tx';
 import { type PromptTemplateKey, validatePromptTemplate } from './prompts';
 import { type ManualPins, NO_MANUAL_PINS, restoreSelection } from './selection';
 
@@ -42,11 +43,14 @@ const lastServerNovels = new Map<string, Novel>();
 // 변경을 잠깐 덮어쓴다. 그래서 저장이 끝나기 전까지만 스냅샷 위에 다시 얹는다
 // (rebasePending). 끝나는 순간(성공·실패·쓴 게 없음) 항목을 지운다 — 끝난 변경을
 // 이후 스냅샷에 다시 얹으면 그 사이 다른 사람이 바꾼 같은 필드를 낡은 값으로
-// 덮어쓰기 때문이다. 필드 단위 updateDoc(updateNovel)은 SDK가 로컬 지연 보정을
-// 해 주므로 항목을 만들지 않는다.
+// 덮어쓰기 때문이다.
 const pending = createPendingQueue();
 
 type SetState = (fn: (s: AppStore) => Partial<AppStore>) => void;
+
+// 완성본이 아직 없거나 구독이 끊긴 소설(status)은 저장하지 않는다.
+export const NOT_READY_MESSAGE =
+  '소설을 아직 다 불러오지 못했어요. 잠시 뒤에 다시 시도하거나 새로고침해 주세요';
 
 // 소설 하나의 화면 값을 "마지막 서버 값 + 저장 중인 변경"으로 맞춘다. 서버 값을
 // 아직 모르면 fallback(없으면 그대로 둔다).
@@ -75,21 +79,20 @@ async function persistWrite<T>(
   write: () => Promise<T>,
   {
     apply,
-    track = true,
     revert = true,
     written,
   }: {
     apply?: (n: Novel) => Novel;
-    // false면 저장 중 항목을 만들지 않는다(SDK가 로컬 지연 보정을 하는 쓰기).
-    track?: boolean;
     revert?: boolean;
-    written?: (result: T) => NovelDocUpdate | null;
+    written?: (result: T) => WriteReceipt | null;
   } = {}
 ): Promise<T> {
+  if (useStore.getState().novelStatus[novelId])
+    throw new Error(NOT_READY_MESSAGE);
   let entry: PendingHandle | null = null;
   let before: Novel | undefined;
   if (apply) {
-    if (track) entry = pending.add(novelId, apply);
+    entry = pending.add(novelId, apply);
     set((s) => ({
       novels: s.novels.map((n) => {
         if (n.id !== novelId) return n;
@@ -122,6 +125,8 @@ async function persistWrite<T>(
 
 interface AppStore {
   novels: Novel[];
+  // 다 불러오지 못한 소설만 담는다(lib/novel-assemble.ts).
+  novelStatus: Record<string, NovelStatus>;
   activeNovelId: string | null;
   setActiveNovel: (id: string) => void;
   addNovel: (novel: Novel) => Promise<void>;
@@ -210,6 +215,7 @@ export const useStore = create<AppStore>()(
   persist(
     (set, get) => ({
       novels: [],
+      novelStatus: {},
       activeNovelId: null,
 
       setActiveNovel: (id) => set({ activeNovelId: id }),
@@ -241,11 +247,9 @@ export const useStore = create<AppStore>()(
       // 문서를 다시 읽어 바뀐 부분만 반영한다. 그래서 연달아 호출해도 앞 변경이
       // 사라지지 않고, 서버가 방금 쓴 장면 이미지·autoRun도 덮어쓰지 않는다.
       updateNovel: async (id, data) => {
-        // 필드 단위 updateDoc은 SDK가 로컬 지연 보정(즉시 로컬 스냅샷)을 해 주므로
-        // 저장 중 항목을 만들지 않는다.
         await persistWrite(set, id, () => novelRepo.updateMeta(id, data), {
           apply: (n) => ({ ...n, ...data }),
-          track: false,
+          written: (r) => r,
         });
       },
 
@@ -515,13 +519,17 @@ export const useStore = create<AppStore>()(
         if (existing) existing();
         if (existingPrompt) existingPrompt();
         if (existingGrammar) existingGrammar();
-        const unsub = novelRepo.subscribe((novels) => {
+        const unsub = novelRepo.subscribe(({ novels, status }) => {
+          const complete = (n: Novel) =>
+            status[n.id] !== 'loading' && status[n.id] !== 'error';
           lastServerNovels.clear();
-          for (const n of novels) lastServerNovels.set(n.id, n);
+          for (const n of novels.filter(complete))
+            lastServerNovels.set(n.id, n);
           // 아직 저장 중인(끝나지 않은) 낙관적 변경만 스냅샷 위에 다시 얹는다.
           set((s) => ({
+            novelStatus: status,
             novels: carryStyleRefImages(
-              novels.map((n) => pending.rebase(n)),
+              novels.map((n) => (complete(n) ? pending.rebase(n) : n)),
               s.novels
             ),
           }));
@@ -543,7 +551,7 @@ export const useStore = create<AppStore>()(
         const { unsubscribe, promptUnsubscribe, grammarUnsubscribe } = get();
         if (unsubscribe) {
           unsubscribe();
-          set({ unsubscribe: null });
+          set({ unsubscribe: null, novelStatus: {} });
           // 구독이 끝나면 서버 값 기억과 저장 중 항목도 의미가 없다.
           lastServerNovels.clear();
           pending.clear();
@@ -560,41 +568,55 @@ export const useStore = create<AppStore>()(
     }),
     {
       name: 'novel-studio-v2',
+      // 1: v2 구조(SA-06 S2) 이전의 캐시에는 옮기기 전 소설이 남아 있을 수 있어
+      // 소설만 버린다(선택·기록은 유지). 첫 스냅샷이 다시 채운다.
+      version: 1,
+      migrate: (persisted) => ({
+        // history는 값을 읽지 않고 그대로 넘긴다(never[]는 타입만 맞춘다).
+        ...(persisted as { activeNovelId: string | null; history: never[] }),
+        novels: [],
+      }),
       // SSR 렌더와 첫 클라이언트 렌더를 맞추기 위해 localStorage 복원은 마운트 후에 한다.
       // (FirebaseSyncProvider에서 rehydrate 호출)
       skipHydration: true,
       partialize: (state) => ({
         activeNovelId: state.activeNovelId,
         history: state.history.map((h) => ({ ...h, imageBase64: undefined })),
-        novels: state.novels.map((n) => ({
-          ...n,
-          styleRefImages: undefined,
-          // 서버 시각(Timestamp)은 JSON으로 저장하면 일반 객체가 되고, 캐시에서 쓸
-          // 일도 없어 남기지 않는다. 첫 스냅샷이 다시 채운다.
-          updatedAt: undefined,
-          characters: n.characters.map((c) => ({
-            ...c,
-            imageBase64: undefined,
-            imageMime: undefined,
-          })),
-          parts: n.parts.map((p) => ({
-            ...p,
-            autoRun: undefined,
-            discussionQuestions: p.discussionQuestions.map((dq) => ({
-              ...dq,
-              sceneImage: undefined,
-              sceneMime: undefined,
-              sceneImages: dq.sceneImages
-                ? Object.fromEntries(
-                    Object.entries(dq.sceneImages).map(([slot, img]) => [
-                      slot,
-                      { url: img?.url },
-                    ])
-                  )
-                : undefined,
+        novels: state.novels
+          .filter(
+            (n) =>
+              state.novelStatus[n.id] !== 'loading' &&
+              state.novelStatus[n.id] !== 'error'
+          )
+          .map((n) => ({
+            ...n,
+            styleRefImages: undefined,
+            // 서버 시각(Timestamp)은 JSON으로 저장하면 일반 객체가 되고, 캐시에서 쓸
+            // 일도 없어 남기지 않는다. 첫 스냅샷이 다시 채운다.
+            updatedAt: undefined,
+            characters: n.characters.map((c) => ({
+              ...c,
+              imageBase64: undefined,
+              imageMime: undefined,
+            })),
+            parts: n.parts.map((p) => ({
+              ...p,
+              autoRun: undefined,
+              discussionQuestions: p.discussionQuestions.map((dq) => ({
+                ...dq,
+                sceneImage: undefined,
+                sceneMime: undefined,
+                sceneImages: dq.sceneImages
+                  ? Object.fromEntries(
+                      Object.entries(dq.sceneImages).map(([slot, img]) => [
+                        slot,
+                        { url: img?.url },
+                      ])
+                    )
+                  : undefined,
+              })),
             })),
           })),
-        })),
       }),
     }
   )

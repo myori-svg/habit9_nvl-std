@@ -27,7 +27,6 @@ import {
   applySetPartDQsLocal,
   applyUpdateDQ,
   applyUpdateDQLocal,
-  buildMetaUpdate,
   buildSetupReplacement,
   canResyncAfterWrite,
   carryStyleRefImages,
@@ -54,7 +53,6 @@ import {
   TARGET_MISSING_MESSAGE,
 } from './novel-tx.ts';
 
-const DELETE = Symbol('delete');
 const emptyNovelForSv = clone(emptyNovel);
 
 function dq(
@@ -120,17 +118,6 @@ describe('schemaVersion 규칙', () => {
   });
 
   it('화면 변경은 schemaVersion을 지우거나 바꾸지 않는다', () => {
-    assert.equal(
-      buildMetaUpdate({ ...({ schemaVersion: 2 } as object) }, DELETE),
-      null
-    );
-    assert.equal(
-      buildMetaUpdate(
-        { title: 't', ...({ schemaVersion: undefined } as object) },
-        DELETE
-      )?.schemaVersion,
-      undefined
-    );
     const novel = {
       ...emptyNovelForSv,
       schemaVersion: 1,
@@ -153,34 +140,6 @@ describe('schemaVersion 규칙', () => {
         }
       }
     }
-  });
-});
-
-describe('buildMetaUpdate (S1-4)', () => {
-  it('keeps only allow-listed scalar fields', () => {
-    const out = buildMetaUpdate(
-      {
-        title: 't',
-        summary: '',
-        // 허용 목록 밖 키는 타입상 못 들어오지만 런타임에서도 버린다.
-        ...({ parts: [], characters: [], id: 'x' } as object),
-      },
-      DELETE
-    );
-    assert.deepEqual(out, { title: 't', summary: '' });
-  });
-
-  it('maps undefined to the delete marker instead of undefined', () => {
-    const out = buildMetaUpdate({ stylePrompt: undefined }, DELETE);
-    assert.deepEqual(out, { stylePrompt: DELETE });
-    assert.equal(
-      Object.values(out ?? {}).some((v) => v === undefined),
-      false
-    );
-  });
-
-  it('returns null when nothing to write', () => {
-    assert.equal(buildMetaUpdate({}, DELETE), null);
   });
 });
 

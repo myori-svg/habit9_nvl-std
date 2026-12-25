@@ -66,6 +66,7 @@ describe('소설 되살리기 판단', () => {
 
   it('adds schemaVersion 1 to an old dump and refuses other versions', () => {
     assert.deepEqual(target, { title: 'old', schemaVersion: 1 });
+    // 하위 문서가 없는 버전 2 덤프는 온전하지 않다.
     assert.throws(() => restoreTarget({ __id: 'n', schemaVersion: 2 }));
     assert.throws(() => restoreTarget({ __id: 'n', migrating: true }));
   });
@@ -100,6 +101,16 @@ describe('소설 되살리기 판단', () => {
 
   it('recreates a deleted novel only with --recreate', async () => {
     await assert.rejects(run(null, null));
-    assert.deepEqual(await run(null, null, true), [target]);
+    const [written] = (await run(null, null, true)) as [
+      { structureRev: number },
+    ];
+    const { structureRev, ...rest } = written;
+    assert.deepEqual(rest, target);
+    assert.ok(structureRev > 1_000_000_000);
+  });
+
+  it('never moves structureRev backwards', async () => {
+    const newer = { ...live, structureRev: 7 };
+    assert.deepEqual(await run(newer, newer), [{ ...target, structureRev: 8 }]);
   });
 });

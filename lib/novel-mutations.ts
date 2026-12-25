@@ -131,21 +131,6 @@ export type NovelMetaPatch = Partial<
   Pick<Novel, (typeof NOVEL_META_KEYS)[number]>
 >;
 
-// updateDoc에 넘길 필드 맵. 허용 목록 밖 키는 버리고, undefined는 deleteMarker로
-// 바꾼다(최상위 필드 제거). 바꿀 게 없으면 null.
-export function buildMetaUpdate<D>(
-  patch: NovelMetaPatch,
-  deleteMarker: D
-): Record<string, string | D> | null {
-  const out: Record<string, string | D> = {};
-  for (const key of NOVEL_META_KEYS) {
-    if (!(key in patch)) continue;
-    const value = patch[key];
-    out[key] = value === undefined ? deleteMarker : value;
-  }
-  return Object.keys(out).length > 0 ? out : null;
-}
-
 // ── 캐릭터 ───────────────────────────────────────────────────────
 
 export type CharacterPatch = Partial<Character>;
@@ -517,7 +502,7 @@ export function rebasePending(
   return pending.reduce((novel, m) => m.apply(novel), server);
 }
 
-function deepEqual(a: unknown, b: unknown): boolean {
+export function deepEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (Array.isArray(a) || Array.isArray(b)) {
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length)
@@ -547,13 +532,21 @@ export function reflectsWrite(
 
 // 구독 스냅샷을 이미 반영한 서버 값으로 화면을 맞춰도 되는지. 쓴 게 없거나(null)
 // 스냅샷이 쓴 필드를 이미 담았으면 true. 스냅샷을 아직 모르거나 아직 안 담았으면
-// false(낙관적 값을 두고 그 스냅샷을 기다린다).
+// false(낙관적 값을 두고 그 스냅샷을 기다린다). 배열 전체를 돌려줄 수 없는 쓰기(v2는
+// 바뀐 문서만 읽는다, 최상위 필드 수정)는 written 대신 판정 함수를 준다.
+export type WriteReceipt =
+  | { characters?: Character[]; parts?: NovelPart[] }
+  | ((server: Novel) => boolean);
+
 export function canResyncAfterWrite(
   server: Novel | undefined,
-  written: { characters?: Character[]; parts?: NovelPart[] } | null
+  written: WriteReceipt | null
 ): boolean {
   if (!written) return true;
-  return server !== undefined && reflectsWrite(server, written);
+  if (server === undefined) return false;
+  return typeof written === 'function'
+    ? written(server)
+    : reflectsWrite(server, written);
 }
 
 // 저장 중인 낙관적 변경 목록. 항목은 저장이 끝나는 순간(성공·실패·쓴 게 없음) 지운다

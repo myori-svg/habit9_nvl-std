@@ -2,10 +2,18 @@
 // 담고 값은 담지 않는다. 배열 순서는 의미가 있다.
 import {
   DUMP_COLLECTIONS,
-  DUMP_FORMAT,
   type DumpData,
+  type DumpDoc,
   type DumpSummary,
+  READABLE_DUMP_FORMATS,
 } from './dump-format.ts';
+import {
+  assembleV2,
+  FREEZE_FIELDS,
+  legacyView,
+  novelDiff,
+  V2_META_FIELDS,
+} from './migrate-assemble.ts';
 import { diffPaths } from './novel-convert.ts';
 
 export const ALLOWABLE_FIELDS = ['schemaVersion', 'updatedAt'] as const;
@@ -32,7 +40,7 @@ export function summaryProblems(
     if (s.complete !== undefined && s.complete !== true) {
       problems.push(`${side}: 끝까지 만든 덤프가 아님`);
     }
-    if (s.format !== undefined && s.format !== DUMP_FORMAT) {
+    if (s.format !== undefined && !READABLE_DUMP_FORMATS.includes(s.format)) {
       problems.push(`${side}: 모르는 덤프 형식`);
     }
   }
@@ -42,12 +50,62 @@ export function summaryProblems(
   return problems;
 }
 
+const subdocsOf = (data: DumpData, novelId: string) =>
+  data.subdocs?.filter((d) => d.__id.startsWith(`novels/${novelId}/`));
+
+const without = (doc: DumpDoc, keys: readonly string[]) =>
+  Object.fromEntries(Object.entries(doc).filter(([k]) => !keys.includes(k)));
+
+// 이행(1 → 2)이나 롤백(2 → 1)이 사이에 있던 소설은 v2 쪽을 조립해 내용을 비교한다.
+// 이행이면 문서에 남은 옛 characters·parts와 나머지 필드가 그대로인지도 본다.
+function compareAcrossVersions(
+  before: DumpDoc,
+  after: DumpDoc,
+  subdocs: DumpDoc[] | undefined
+): string[] {
+  const migrated = after.schemaVersion === 2;
+  const [v2, v1] = migrated ? [after, before] : [before, after];
+  if (!subdocs) return ['v2 쪽 덤프에 하위 컬렉션이 없음'];
+  let assembled: ReturnType<typeof assembleV2>;
+  try {
+    assembled = assembleV2(
+      v2.__id,
+      v2,
+      subdocs.map(({ __id, ...data }) => ({ path: __id, data }))
+    );
+  } catch (e) {
+    return [`조립 실패 ${(e as Error).message}`];
+  }
+  const out: string[] = [];
+  const paths = [
+    ...assembled.lossPaths,
+    ...novelDiff(legacyView(v1), assembled.novel),
+  ];
+  if (paths.length) out.push(`조립하면 다름 ${paths.join(', ')}`);
+  if (migrated) {
+    const ignored = [
+      'schemaVersion',
+      'updatedAt',
+      ...FREEZE_FIELDS,
+      ...V2_META_FIELDS,
+    ];
+    const legacy = diffPaths(
+      without(before, ignored),
+      without(after, ignored),
+      PATH_LIMIT
+    );
+    if (legacy.length) out.push(`옛 필드가 바뀜 ${legacy.join(', ')}`);
+  }
+  return out;
+}
+
 export function compareDumps(
   before: DumpData,
   after: DumpData,
   { allow = [], expectSchemaVersion }: CompareOptions = {}
 ): string[] {
   const problems: string[] = [];
+  const crossed = new Set<string>();
   for (const name of DUMP_COLLECTIONS) {
     const allowed: readonly string[] = name === 'novels' ? allow : [];
     const index = (side: string, docs: DumpData[typeof name]) => {
@@ -68,6 +126,38 @@ export function compareDumps(
         problems.push(`${name}/${id}: after에 없음`);
         continue;
       }
+      if (
+        name === 'novels' &&
+        (doc.schemaVersion === 2) !== (other.schemaVersion === 2)
+      ) {
+        crossed.add(id);
+        const side = other.schemaVersion === 2 ? after : before;
+        for (const p of compareAcrossVersions(
+          doc as DumpDoc,
+          other as DumpDoc,
+          subdocsOf(side, id)
+        )) {
+          problems.push(`novels/${id}: ${p}`);
+        }
+        continue;
+      }
+      if (
+        name === 'novels' &&
+        doc.schemaVersion === 2 &&
+        !(before.subdocs && after.subdocs)
+      ) {
+        problems.push(`novels/${id}: 하위 컬렉션이 없는 덤프라 비교할 수 없음`);
+      }
+      // 동결을 풀면 남는 migrating: false는 없는 것과 같다.
+      if (name === 'novels') {
+        if (doc.migrating === false) delete doc.migrating;
+        if (other.migrating === false) delete other.migrating;
+      }
+      // 버전 1 문서의 structureRev는 롤백·되살리기가 남기는 번호라 내용이 아니다.
+      if (name === 'novels' && doc.schemaVersion !== 2) {
+        delete doc.structureRev;
+        delete other.structureRev;
+      }
       if (allowed.includes('updatedAt')) {
         delete doc.updatedAt;
         delete other.updatedAt;
@@ -86,6 +176,37 @@ export function compareDumps(
     }
     for (const id of b.keys()) {
       if (!a.has(id)) problems.push(`${name}/${id}: before에 없음(새 문서)`);
+    }
+  }
+  // 버전이 바뀐 소설의 하위 문서는 위에서 조립해 비교했다. 옛 덤프에는 없다.
+  if (before.subdocs && after.subdocs) {
+    const index = (docs: DumpDoc[]) =>
+      new Map(
+        docs
+          .filter((d) => !crossed.has(d.__id.split('/')[1]))
+          .map((d) => [
+            d.__id,
+            allow.includes('updatedAt') ? without(d, ['updatedAt']) : d,
+          ])
+      );
+    const a = index(before.subdocs);
+    const b = index(after.subdocs);
+    for (const [path, doc] of a) {
+      const other = b.get(path);
+      if (!other) problems.push(`${path}: after에 없음`);
+      else {
+        const paths = diffPaths(doc, other, PATH_LIMIT);
+        if (paths.length) problems.push(`${path}: 다름 ${paths.join(', ')}`);
+      }
+    }
+    // 버전 1 소설에 남은 하위 문서(롤백·중단된 이행)는 앱이 읽지 않는다.
+    const v2 = new Set(
+      after.novels.filter((n) => n.schemaVersion === 2).map((n) => n.__id)
+    );
+    for (const path of b.keys()) {
+      if (!a.has(path) && v2.has(path.split('/')[1])) {
+        problems.push(`${path}: before에 없음(새 문서)`);
+      }
     }
   }
   if (expectSchemaVersion !== undefined) {

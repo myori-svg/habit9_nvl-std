@@ -1,5 +1,10 @@
 import { after, type NextRequest, NextResponse } from 'next/server';
-import { saveSceneImage, saveSceneImageError } from '@/lib/firestore';
+import {
+  assertNovelNotFrozen,
+  saveSceneImage,
+  saveSceneImageError,
+} from '@/lib/firestore';
+import { NovelFrozenError } from '@/lib/novel-tx';
 import { hasOpenAIKey, type ReferenceImage } from '@/lib/openai-image';
 import {
   generateSceneImageUrl,
@@ -57,6 +62,14 @@ export async function POST(req: NextRequest) {
       { error: 'novelId, partId, dqId, dqIndex, slot, requestId는 필수예요' },
       { status: 400 }
     );
+
+  // 저장이 거부될 생성은 시작하지 않는다.
+  try {
+    await assertNovelNotFrozen(novelId);
+  } catch (e) {
+    if (e instanceof NovelFrozenError)
+      return NextResponse.json({ error: e.message }, { status: 423 });
+  }
 
   after(async () => {
     try {

@@ -12,10 +12,10 @@ import type { AutoRun, SceneImage, SceneSlot } from './index';
 // 문서 ID는 옛 배열 원소의 id를 그대로 쓴다. data에도 id를 남겨 옛 문서와 같은
 // 모양을 유지한다(조회 결과만으로 id를 알 수 있게).
 //
-// updatedAt(쓰기 시각 도장, firestore.rules 규칙 0)은 novels/{novelId} meta 문서에만
-// 있다. 변환 데이터가 아니라 "쓸 때 찍는 값"이라 toV2는 옮기지도 만들지도 않고,
-// meta를 쓰는 쪽(이행·롤백 스크립트, v2 저장소)이 stampNovelWrite로 넣는다. 하위
-// 컬렉션 문서의 도장은 S2에서 정한다.
+// updatedAt(쓰기 시각 도장, firestore.rules 규칙 0)은 meta와 characters·parts·questions
+// 문서의 모든 생성·수정에 찍는다. 변환 데이터가 아니라 "쓸 때 찍는 값"이라 toV2는
+// 옮기지도 만들지도 않고, 쓰는 쪽(이행·롤백 스크립트, v2 저장소)이 stampNovelWrite로
+// 넣는다. 조립할 때는 무시한다.
 
 // 디스크에 저장되는 슬롯 필드 — base64·mime(메모리 전용)은 저장하지 않는다.
 export type PersistedSceneImage = Pick<
@@ -32,6 +32,9 @@ export interface NovelMetaV2 {
   partCount: number; // parts 서브컬렉션 문서 수(검증·ready 판정용)
   schemaVersion: 2;
   migrating?: boolean; // 이행 중 동결 표식
+  // 아래 둘은 v2 저장소(lib/novel-v2.ts)의 관리용 필드. toV2는 만들지 않는다.
+  structureRev?: number; // 하위 문서를 만들거나 지울 때·버전을 바꿀 때 증가(없으면 0). 줄이거나 지우지 않는다
+  deleting?: boolean; // 여러 번에 나눠 지우는 중 — 화면에서 숨기고 쓰기를 거부한다
   updatedAt?: Timestamp | null; // 저장된 문서를 읽었을 때만 있다(toV2 결과에는 없다)
 }
 

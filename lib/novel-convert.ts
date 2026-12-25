@@ -153,6 +153,7 @@ const NOVEL_IGNORED = [
   'parts',
   'schemaVersion',
   'updatedAt',
+  'structureRev',
 ];
 const CHARACTER_KEYS = [
   'id',
@@ -443,7 +444,8 @@ export function fromV2(docs: NovelV2Docs): Novel {
 
 // 소설 최상위의 관리용 필드. 쓸 때마다 바뀌므로 "같다" 비교에서 뺀다(autoRun의
 // updatedAt 같은 안쪽 필드는 데이터이므로 비교한다).
-const BOOKKEEPING = ['updatedAt'];
+// structureRev는 롤백한 v1 문서에 남는 저장 구조 번호다.
+const BOOKKEEPING = ['updatedAt', 'structureRev'];
 
 const MEMORY_ONLY = {
   novel: ['__id', 'styleRefImages'],

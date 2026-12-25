@@ -20,7 +20,7 @@ function readTabFromUrl(): Tab | null {
 }
 
 export default function Home() {
-  const { activeNovelId, novels } = useStore();
+  const { activeNovelId, novels, novelStatus } = useStore();
   const [tab, setTab] = useState<Tab>('manual');
   // URL ?tab= 과 동기화 (새로고침·공유·뒤로가기 지원)
   useEffect(() => {
@@ -44,6 +44,7 @@ export default function Home() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const novel = novels.find((n) => n.id === activeNovelId);
+  const status = novel ? novelStatus[novel.id] : undefined;
   const isSetup = false;
 
   // Grammar는 소설과 무관하므로 소설을 고르지 않아도 항상 쓸 수 있다.
@@ -165,10 +166,21 @@ export default function Home() {
         </header>
 
         <main style={{ flex: 1, overflow: 'auto', padding: 28 }}>
+          {status === 'stale' && activeTab !== 'grammar' && (
+            <div className="alert-error" style={{ marginBottom: 16 }}>
+              최신 내용을 받지 못해 저장할 수 없어요. 새로고침해 주세요
+            </div>
+          )}
           {activeTab === 'grammar' ? (
             <GrammarPanel />
           ) : !novel ? (
             <EmptyState />
+          ) : status === 'loading' || status === 'error' ? (
+            <p style={{ textAlign: 'center', opacity: 0.6 }}>
+              {status === 'loading'
+                ? '소설을 불러오는 중…'
+                : '소설을 불러오지 못했어요. 새로고침해 주세요'}
+            </p>
           ) : isSetup ? (
             <SetupPanel novel={novel} />
           ) : activeTab === 'work' ? (

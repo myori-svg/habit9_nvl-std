@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { createInflightByKey } from './inflight.ts';
+import { createInflightByKey, createSerialByKey } from './inflight.ts';
 
 describe('createInflightByKey', () => {
   it('reuses the pending operation for the same key', async () => {
@@ -27,5 +27,36 @@ describe('createInflightByKey', () => {
       inflight.run('a', () => Promise.reject(new Error('x')))
     );
     assert.equal(inflight.has('a'), false);
+  });
+});
+
+describe('createSerialByKey', () => {
+  it('runs same-key work in call order, past failures, and forgets keys', async () => {
+    const serial = createSerialByKey();
+    const log: string[] = [];
+    let fail = () => {};
+    const first = serial.run(
+      'a',
+      () =>
+        new Promise<void>((_, reject) => {
+          log.push('first');
+          fail = () => reject(new Error('x'));
+        })
+    );
+    const second = serial.run('a', async () => {
+      log.push('second');
+      return 2;
+    });
+    await serial.run('b', async () => {
+      log.push('other');
+    });
+    assert.deepEqual(log, ['first', 'other']);
+    fail();
+    await assert.rejects(first);
+    assert.equal(await second, 2);
+    assert.deepEqual(log, ['first', 'other', 'second']);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(serial.has('a'), false);
+    assert.equal(serial.has('b'), false);
   });
 });

@@ -33,6 +33,62 @@ export class NovelTargetMissingError extends Error {
   }
 }
 
+// 이행·롤백 중 동결(migrating: true). 화면·서버의 모든 쓰기가 같은 트랜잭션 안에서
+// 확인하고 거부한다.
+export const FROZEN_MESSAGE =
+  '저장 구조를 옮기는 중이라 지금은 저장할 수 없어요. 잠시 뒤에 다시 시도해 주세요';
+
+export class NovelFrozenError extends Error {
+  constructor() {
+    super(FROZEN_MESSAGE);
+  }
+}
+
+// 트랜잭션에서 다시 읽은 저장 구조 버전이 가정과 다르다. withVersion이 맞는 쪽으로
+// 다시 보내므로, 거듭 바뀔 때만 사용자에게 보인다.
+export class NovelVersionChangedError extends Error {
+  version: 1 | 2;
+  constructor(version: 1 | 2) {
+    super(TARGET_MISSING_MESSAGE);
+    this.version = version;
+  }
+}
+
+export function versionOf(data: object): 1 | 2 {
+  return (data as { schemaVersion?: unknown }).schemaVersion === 2 ? 2 : 1;
+}
+
+// 쓰기 트랜잭션이 방금 읽은 소설 문서를 검사한다. version을 주면 그 버전이어야 한다.
+// deleting(v2 소설을 지우는 중)인 문서는 이미 없는 것으로 본다.
+export function assertWritable(
+  data: object | null | undefined,
+  version?: 1 | 2
+): asserts data is object {
+  const flags = data as { migrating?: unknown; deleting?: unknown };
+  if (!data || flags.deleting === true)
+    throw new NovelTargetMissingError('novel');
+  if (flags.migrating === true) throw new NovelFrozenError();
+  if (version !== undefined && versionOf(data) !== version)
+    throw new NovelVersionChangedError(versionOf(data));
+}
+
+// hint(마지막으로 안 버전) 쪽을 먼저 실행하고, 트랜잭션이 다른 버전을 발견하면 그쪽으로
+// 다시 보낸다.
+export async function withVersion<T>(
+  hint: 1 | 2,
+  run: { v1: () => Promise<T>; v2: () => Promise<T> }
+): Promise<T> {
+  let version = hint;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await (version === 2 ? run.v2() : run.v1());
+    } catch (e) {
+      if (!(e instanceof NovelVersionChangedError) || attempt >= 3) throw e;
+      version = e.version;
+    }
+  }
+}
+
 export interface NovelDocUpdate {
   characters?: Character[];
   parts?: NovelPart[];
@@ -56,7 +112,7 @@ export async function runNovelMutation(
   plan: (novel: Novel) => MutationPlan
 ): Promise<NovelDocUpdate | null> {
   const novel = await tx.read();
-  if (!novel) throw new NovelTargetMissingError('novel');
+  assertWritable(novel, 1);
   const result = plan(novel);
   if (result.kind === 'missing') throw new NovelTargetMissingError(result.what);
   if (result.kind === 'noop') return null;
