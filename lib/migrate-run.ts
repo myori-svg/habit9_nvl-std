@@ -74,32 +74,40 @@ export interface Options {
 export type Outcome = 'dry-run' | 'already' | 'done';
 export type Kind = 'migrate' | 'rollback';
 
-const io = <T>(promise: Promise<T>, label: string) =>
-  withTimeout(promise, OP_TIMEOUT_MS, label, '--status로 상태를 확인하세요');
+export const io = <T>(promise: Promise<T>, label: string) =>
+  withTimeout(
+    promise,
+    OP_TIMEOUT_MS,
+    label,
+    'node scripts/migrate-novel.mjs --status로 상태를 확인하세요'
+  );
 
-const isFrozen = (doc: Rec) => doc.migrating === true;
+export const isFrozen = (doc: Rec) => doc.migrating === true;
 
 // 버전이 바뀔 때마다 structureRev를 올린다. 지우지 않고 v1 문서에도 남겨 늘 커지게
 // 해야, 롤백 전에 목록을 읽고 대기하던 v2 트랜잭션이 옛 목록으로 저장하지 못한다.
 const nextRev = (doc: Rec) => (Number(doc.structureRev) || 0) + 1;
 
 // 앱이 v2 소설을 지우는 중에 남기는 표시. 옮기지도 되돌리지도 않는다.
-function assertNotDeleting(doc: Rec) {
+export function assertNotDeleting(doc: Rec) {
   if (doc.deleting === true) {
     throw new Error('지우는 중인 소설이에요. 앱에서 삭제를 마저 끝내세요');
   }
 }
-const encoded = (data: Rec) => encodeValue(data, 'doc');
-const stateOf = (doc: Rec | null) => {
+export const encoded = (data: Rec) => encodeValue(data, 'doc');
+export const stateOf = (doc: Rec | null) => {
   const s = schemaStateOf(doc);
   return s === 'missing' ? 'v1' : s;
 };
 
-function checkpoint(deps: Deps) {
+export function checkpoint(deps: Deps) {
   if (deps.signal?.aborted) throw new Error('중단 신호를 받았어요');
 }
 
-async function getNovel(store: MigrateStore, path: string): Promise<Rec> {
+export async function getNovel(
+  store: MigrateStore,
+  path: string
+): Promise<Rec> {
   const doc = await io(store.get(path), '소설 읽기');
   if (!doc) throw new Error(`소설이 없어요: ${path}`);
   return doc;
@@ -158,8 +166,8 @@ async function assertNoOtherFrozen(store: MigrateStore, novelId: string) {
 }
 
 // 방금 뜬 덤프에 지금 서버 내용이 그대로 있어야 한다.
-function assertDumpCovers(
-  opts: Options,
+export function assertDumpCovers(
+  opts: Pick<Options, 'dump'>,
   store: MigrateStore,
   deps: Deps,
   novelId: string,

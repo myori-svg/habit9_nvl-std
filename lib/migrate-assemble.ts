@@ -28,6 +28,9 @@ export const FREEZE_FIELDS = ['migrating', 'migratingAt', 'migratingRun'];
 // 저장소와 이행·롤백이 올리며 롤백한 v1 문서에도 남는다.
 export const V2_META_FIELDS = ['partCount', 'structureRev'];
 
+// 버전 2 소설 문서에 남는 옛 배열. S4(lib/strip-legacy.ts)가 지운다.
+export const LEGACY_FIELDS = ['characters', 'parts'] as const;
+
 // 소설 문서에서 v1의 내용만 남긴다.
 export function legacyView(doc: object): Rec {
   const out: Rec = { ...(doc as Rec) };
