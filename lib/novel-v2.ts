@@ -31,8 +31,8 @@ import {
   versionOf,
 } from './novel-tx.ts';
 
-// 새 소설의 저장 구조. 파일럿 이전이 통과하면 2로 바꾼다(SA-06 S3-8).
-export const NEW_NOVEL_SCHEMA_VERSION: 1 | 2 = 1;
+// 새 소설의 저장 구조(SA-06 S3-8). 2 = 하위 컬렉션.
+export const NEW_NOVEL_SCHEMA_VERSION: 1 | 2 = 2;
 
 export const MAX_TRANSACTION_WRITES = 500;
 const DELETE_CHUNK = 450;
