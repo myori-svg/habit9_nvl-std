@@ -11,7 +11,11 @@ import { describeSaveError } from '@/lib/save-error';
 import { useStore } from '@/lib/store';
 import { useFileDrop } from '@/lib/useFileDrop';
 import type { Novel, NovelPart } from '@/types';
-import { PromptBox, TemplateFallbackNotice } from './shared';
+import {
+  PromptBox,
+  TemplateFallbackNotice,
+  useConfirmPromptChange,
+} from './shared';
 
 interface Props {
   novel: Novel;
@@ -60,6 +64,7 @@ export default function DQStep({
     setPartDQs,
     watchSave,
   } = useStore();
+  const confirmPromptChange = useConfirmPromptChange();
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
@@ -293,11 +298,12 @@ export default function DQStep({
                 // biome-ignore lint/a11y/useKeyWithClickEvents: internal tool
                 <div
                   key={p.id}
-                  onClick={() =>
+                  onClick={() => {
+                    if (!confirmPromptChange()) return;
                     setDqChapters((prev) =>
                       sel ? prev.filter((x) => x !== p.id) : [...prev, p.id]
-                    )
-                  }
+                    );
+                  }}
                   style={{
                     padding: '5px 12px',
                     border: '1px solid',

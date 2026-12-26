@@ -13,6 +13,7 @@ import {
   ReselectOption,
   SaveCompositionBox,
   TemplateFallbackNotice,
+  useConfirmPromptChange,
 } from './shared';
 
 interface Props {
@@ -31,6 +32,7 @@ export default function CompositionStep({
   setCompCustomDQ,
 }: Props) {
   const { promptTemplates } = useStore();
+  const confirmPromptChange = useConfirmPromptChange();
   const compPart = novel.parts.find((p) => p.id === compPartId);
   const questionItems = (() => {
     if (novel.parts.length > 0 && compPart) {
@@ -62,7 +64,9 @@ export default function CompositionStep({
         <div style={{ marginBottom: 16 }}>
           <select
             value={compPartId}
-            onChange={(e) => setCompPartId(e.target.value)}
+            onChange={(e) => {
+              if (confirmPromptChange()) setCompPartId(e.target.value);
+            }}
             className="input-field"
             style={{ flex: 1, fontSize: 12 }}
           >

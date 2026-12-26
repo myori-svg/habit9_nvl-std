@@ -12,6 +12,7 @@ import {
   ReselectOption,
   SaveCharPromptBox,
   TemplateFallbackNotice,
+  useConfirmPromptChange,
 } from './shared';
 
 interface Props {
@@ -32,6 +33,7 @@ export default function CharPromptStep({
 }: Props) {
   const { updateCharacter, promptTemplates, novelStatus, watchSave } =
     useStore();
+  const confirmPromptChange = useConfirmPromptChange();
   const [autoRunning, setAutoRunning] = useState(false);
   const [charStatus, setCharStatus] = useState<
     Record<string, AutoGenCharStatus>
@@ -238,6 +240,7 @@ export default function CharPromptStep({
           <select
             value={charPromptName}
             onChange={(e) => {
+              if (!confirmPromptChange()) return;
               // 없어진 캐릭터를 다시 고르는 것이면 적어 둔 정보는 남긴다.
               if (charPromptName) setCharPromptInfo(null);
               setCharPromptName(e.target.value);
