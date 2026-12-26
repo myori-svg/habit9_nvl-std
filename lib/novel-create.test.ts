@@ -47,8 +47,8 @@ function memoryDb() {
 }
 
 describe('새 소설 생성', () => {
-  it('stays v1 until the pilot passes', () => {
-    assert.equal(NEW_NOVEL_SCHEMA_VERSION, 1);
+  it('creates new novels as v2', () => {
+    assert.equal(NEW_NOVEL_SCHEMA_VERSION, 2);
   });
 
   it('v1: writes the one document', async () => {
