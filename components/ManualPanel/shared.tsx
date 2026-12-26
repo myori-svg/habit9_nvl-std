@@ -422,6 +422,50 @@ export function useConfirmPromptChange() {
   return () => confirmPromptChange(guard);
 }
 
+// popstate는 등록한 순서대로 전달된다(capture도 소용없다). 탭·단계를 바꾸는 리스너는
+// 컴포넌트가 뜬 뒤에 등록되므로, 모듈을 읽을 때 먼저 등록해 두어야 막을 수 있다.
+let beforePopState: ((e: PopStateEvent) => void) | null = null;
+if (typeof window !== 'undefined') {
+  window.addEventListener('popstate', (e) => beforePopState?.(e));
+}
+
+// 고친 내용이 있는 동안 새로고침·창 닫기와 뒤로가기·앞으로가기 전에 묻는다.
+// 새로고침의 안내 문구는 브라우저가 정한다.
+function useAskBeforeLeaving(
+  edited: boolean,
+  guard: React.RefObject<PromptEditGuard | null>
+) {
+  useEffect(() => {
+    if (!edited) return;
+    const url = window.location.href;
+    // 아직 없는 브라우저도 있다(없으면 아래에서 pushState로 돌아온다).
+    const nav = (
+      window as {
+        navigation?: {
+          currentEntry: { key: string } | null;
+          traverseTo: (key: string) => { finished: Promise<unknown> };
+        };
+      }
+    ).navigation;
+    const key = nav?.currentEntry?.key;
+
+    const onUnload = (e: BeforeUnloadEvent) => e.preventDefault();
+    // popstate는 주소가 이미 바뀐 뒤에 온다. 취소하면 탭·단계를 바꾸는 다른 리스너가
+    // 받지 못하게 막고 원래 주소로 돌아온다.
+    beforePopState = (e) => {
+      if (window.location.href === url || confirmPromptChange(guard)) return;
+      e.stopImmediatePropagation();
+      if (nav && key) nav.traverseTo(key).finished.catch(() => {});
+      else window.history.pushState(null, '', url);
+    };
+    window.addEventListener('beforeunload', onUnload);
+    return () => {
+      window.removeEventListener('beforeunload', onUnload);
+      beforePopState = null;
+    };
+  }, [edited, guard]);
+}
+
 export function PromptBox({
   prompt,
   label,
@@ -458,6 +502,7 @@ export function PromptBox({
       guard.current = null;
     };
   }, [guard, edited]);
+  useAskBeforeLeaving(edited, guard);
 
   const handleCopy = async () => {
     onUse?.();
