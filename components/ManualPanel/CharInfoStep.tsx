@@ -18,6 +18,7 @@ import {
   PromptBox,
   SaveCharInfoBox,
   TemplateFallbackNotice,
+  useConfirmPromptChange,
 } from './shared';
 
 interface Props {
@@ -73,6 +74,7 @@ export default function CharInfoStep({
   setUploadDone,
 }: Props) {
   const { changeCharacters, promptTemplates } = useStore();
+  const confirmPromptChange = useConfirmPromptChange();
   const [addingChars, setAddingChars] = useState(false);
   const [addCharsError, setAddCharsError] = useState('');
   const pinInfoTarget = useRef((_ticked: string[]) => {});
@@ -284,6 +286,7 @@ export default function CharInfoStep({
                   onClick={() => {
                     // 저장해서 정보가 생긴 캐릭터는 선택 해제만 할 수 있다.
                     if (hasInfo && !selected) return;
+                    if (!confirmPromptChange()) return;
                     setCharInfoNames((prev) =>
                       selected
                         ? prev.filter((n) => n !== c.name)

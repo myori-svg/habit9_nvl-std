@@ -24,6 +24,7 @@ import {
   PromptBox,
   ReselectOption,
   TemplateFallbackNotice,
+  useConfirmPromptChange,
 } from './shared';
 
 const SAVE_TIMEOUT_MS = 45000;
@@ -62,6 +63,7 @@ export default function CharImageStep({
     novelStatus,
     watchSave,
   } = useStore();
+  const confirmPromptChange = useConfirmPromptChange();
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploadError, setUploadError] = useState('');
   // 프롬프트를 복사하거나 파일을 고르면 지금 보이는 캐릭터를 고른 것으로 고정한다.
@@ -344,7 +346,9 @@ export default function CharImageStep({
       {novel.characters.length > 0 ? (
         <select
           value={charImageName}
-          onChange={(e) => setCharImageName(e.target.value)}
+          onChange={(e) => {
+            if (confirmPromptChange()) setCharImageName(e.target.value);
+          }}
           className="input-field"
           style={{ fontSize: 12, marginBottom: 16 }}
         >

@@ -8,7 +8,12 @@ import {
 } from '@/lib/prompts';
 import { useStore } from '@/lib/store';
 import type { Novel } from '@/types';
-import { PromptBox, ReselectOption, TemplateFallbackNotice } from './shared';
+import {
+  PromptBox,
+  ReselectOption,
+  TemplateFallbackNotice,
+  useConfirmPromptChange,
+} from './shared';
 
 interface Props {
   novel: Novel;
@@ -34,6 +39,7 @@ export default function SceneStep({
   setSceneCharIds,
 }: Props) {
   const { promptTemplates } = useStore();
+  const confirmPromptChange = useConfirmPromptChange();
   const scenePart = novel.parts.find((p) => p.id === scenePartId);
   const selectedChars = novel.characters.filter((c) =>
     sceneCharIds.includes(c.id)
@@ -59,6 +65,7 @@ export default function SceneStep({
   const pinPart = () => setScenePartId((current) => current || scenePartId);
 
   const handleDQChange = (dqId: string) => {
+    if (!confirmPromptChange()) return;
     pinPart();
     setSceneDQId(dqId);
     const dq = scenePart?.discussionQuestions.find((d) => d.id === dqId);
@@ -95,6 +102,7 @@ export default function SceneStep({
           <select
             value={scenePartId}
             onChange={(e) => {
+              if (!confirmPromptChange()) return;
               setScenePartId(e.target.value);
               setSceneDQId('');
               // 없어진 챕터를 다시 고르는 것이면 적어 둔 구도는 남긴다.
@@ -155,11 +163,12 @@ export default function SceneStep({
                 // biome-ignore lint/a11y/useKeyWithClickEvents: internal tool
                 <div
                   key={c.id}
-                  onClick={() =>
+                  onClick={() => {
+                    if (!confirmPromptChange()) return;
                     setSceneCharIds((prev) =>
                       sel ? prev.filter((x) => x !== c.id) : [...prev, c.id]
-                    )
-                  }
+                    );
+                  }}
                   style={{
                     padding: '5px 12px',
                     border: '1px solid',

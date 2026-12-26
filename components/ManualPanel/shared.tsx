@@ -1,10 +1,26 @@
 'use client';
 import { Check, Copy, RefreshCw, X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   normalizeCharacterNames,
   splitQuestionBlocks,
 } from '@/lib/output-format';
+import {
+  discardEdit,
+  followPrompt,
+  resetEdit,
+  restoreEdit,
+  shownPrompt,
+  startEdit,
+  typePrompt,
+} from '@/lib/prompt-edit';
 import {
   DEFAULT_PROMPT_TEMPLATES,
   getPromptedCharacterNames,
@@ -375,6 +391,37 @@ export function TemplateEditor({
   );
 }
 
+// 화면에 떠 있는 프롬프트 상자(한 번에 하나)의 편집 상태. 선택이나 단계를 바꾸는 곳에서
+// 고친 내용을 버려도 되는지 물어볼 때 쓴다.
+export interface PromptEditGuard {
+  edited: boolean;
+  discard: () => void;
+}
+
+export const PromptEditContext = createContext<
+  React.RefObject<PromptEditGuard | null>
+>({ current: null });
+
+// 버려도 되면(고친 것이 없거나 사용자가 확인하면) true.
+export function confirmPromptChange(
+  guard: React.RefObject<PromptEditGuard | null>
+): boolean {
+  if (
+    guard.current?.edited &&
+    !window.confirm(
+      '고친 프롬프트가 있어요. 계속하면 고친 내용이 사라져요. 계속할까요?'
+    )
+  )
+    return false;
+  guard.current?.discard();
+  return true;
+}
+
+export function useConfirmPromptChange() {
+  const guard = useContext(PromptEditContext);
+  return () => confirmPromptChange(guard);
+}
+
 export function PromptBox({
   prompt,
   label,
@@ -394,16 +441,34 @@ export function PromptBox({
   onUse?: () => void;
 }) {
   const [copied, setCopied] = useState(false);
-  const [value, setValue] = useState(prompt);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const [state, setState] = useState(() => startEdit(prompt));
 
-  // 원본 prompt가 바뀌면 (다른 소설/캐릭터 선택 등) 편집 내용을 최신 값으로 리셋
+  // 원본 prompt가 바뀌면 새 프롬프트를 보여준다. 고친 내용은 다시 불러올 수 있다.
+  const current = followPrompt(state, prompt);
+  if (current !== state) setState(current);
+  const value = shownPrompt(current);
+  const edited = current.edit !== null;
+  const fullText = appendix ? `${value}\n\n${appendix}` : value;
+
+  const guard = useContext(PromptEditContext);
   useEffect(() => {
-    setValue(prompt);
-  }, [prompt]);
+    guard.current = { edited, discard: () => setState(discardEdit) };
+    return () => {
+      guard.current = null;
+    };
+  }, [guard, edited]);
 
-  const handleCopy = () => {
+  const handleCopy = async () => {
     onUse?.();
-    navigator.clipboard.writeText(appendix ? `${value}\n\n${appendix}` : value);
+    try {
+      await navigator.clipboard.writeText(fullText);
+    } catch {
+      setCopied(false);
+      setCopyFailed(true);
+      return;
+    }
+    setCopyFailed(false);
     setCopied(true);
     setTimeout(() => setCopied(false), 3000);
   };
@@ -427,7 +492,8 @@ export function PromptBox({
         <textarea
           value={value}
           onChange={(e) => {
-            setValue(e.target.value);
+            const text = e.target.value;
+            setState((s) => typePrompt(s, text));
             onUse?.();
           }}
           onCopy={onUse}
@@ -459,6 +525,53 @@ export function PromptBox({
           <CopyButton onCopy={handleCopy} copied={copied} />
         </div>
       </div>
+
+      {edited && (
+        <div style={editNoticeStyle}>
+          <span>
+            수정됨 — 고친 내용은 이번 복사에만 쓰이고 저장되지 않아요.
+          </span>
+          <button
+            type="button"
+            className="btn-ghost btn-sm"
+            onClick={() => setState(resetEdit)}
+          >
+            원래대로
+          </button>
+        </div>
+      )}
+      {current.lost !== null && (
+        <div style={editNoticeStyle}>
+          <span>프롬프트를 새로 만들었어요. 전에 고친 내용은 남아 있어요.</span>
+          <button
+            type="button"
+            className="btn-ghost btn-sm"
+            onClick={() => {
+              setState(restoreEdit);
+              onUse?.();
+            }}
+          >
+            고친 내용 다시 불러오기
+          </button>
+        </div>
+      )}
+      {copyFailed && (
+        <div role="alert" className="alert-error" style={{ marginTop: 8 }}>
+          <div style={{ marginBottom: 8 }}>
+            복사하지 못했어요. 아래 글을 눌러 전체 선택한 뒤 직접 복사해주세요
+            (Ctrl+C, 맥은 ⌘C).
+          </div>
+          <textarea
+            readOnly
+            aria-label="직접 복사할 프롬프트"
+            value={fullText}
+            onFocus={(e) => e.currentTarget.select()}
+            onCopy={onUse}
+            className="input-field"
+            style={{ fontSize: 12, height: 120, width: '100%' }}
+          />
+        </div>
+      )}
 
       {appendix && (
         <div style={{ marginTop: 8 }}>
@@ -571,6 +684,16 @@ export function PromptBox({
     </div>
   );
 }
+
+const editNoticeStyle = {
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  gap: 8,
+  marginTop: 8,
+  fontSize: 12,
+  color: 'var(--ink-soft)',
+} as const;
 
 const saveBoxStyle = {
   marginTop: 20,

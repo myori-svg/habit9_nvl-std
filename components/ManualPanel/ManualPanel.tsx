@@ -7,6 +7,11 @@ import CharInfoStep from './CharInfoStep';
 import CompositionStep from './CompositionStep';
 import DQStep from './DQStep';
 import SceneStep from './SceneStep';
+import {
+  confirmPromptChange,
+  PromptEditContext,
+  type PromptEditGuard,
+} from './shared';
 
 type ActiveStep = 'char-info' | 'dq' | 'composition' | 'scene';
 
@@ -103,12 +108,16 @@ export default function ManualPanel({ novel }: Props) {
   const [sceneComposition, setSceneComposition] = useState('');
   const [sceneCharIds, setSceneCharIds] = useState<string[]>([]);
 
+  const promptEdit = useRef<PromptEditGuard | null>(null);
+
   const changeStep = (next: ActiveStep) => {
+    if (next === activeStep || !confirmPromptChange(promptEdit)) return;
     setActiveStep(next);
     writeUrlParams({ step: next, sub: null }, true);
   };
 
   const setCharSubStep = (next: CharSubStep) => {
+    if (next === charSubStep || !confirmPromptChange(promptEdit)) return;
     setCharSubStepState(next);
     writeUrlParams({ step: 'char-info', sub: next }, true);
   };
@@ -225,71 +234,73 @@ export default function ManualPanel({ novel }: Props) {
         {STEPS.find((s) => s.id === activeStep)?.desc}
       </div>
 
-      <div className="card" style={{ padding: 24 }}>
-        {activeStep === 'dq' && (
-          <DQStep
-            novel={novel}
-            dqChapters={dqChapters}
-            setDqChapters={setDqChapters}
-            dqCustomSummary={dqCustomSummary}
-            setDqCustomSummary={setDqCustomSummary}
-          />
-        )}
-        {activeStep === 'composition' && (
-          <CompositionStep
-            novel={novel}
-            compPartId={partId(compPartId)}
-            setCompPartId={setCompPartId}
-            compCustomDQ={compCustomDQ}
-            setCompCustomDQ={setCompCustomDQ}
-          />
-        )}
-        {activeStep === 'char-info' && (
-          <CharInfoStep
-            novel={novel}
-            charSubStep={charSubStep}
-            setCharSubStep={setCharSubStep}
-            charExtractInput={charExtractInput}
-            setCharExtractInput={setCharExtractInput}
-            extractedChars={extractedChars}
-            setExtractedChars={setExtractedChars}
-            charInfoNames={charInfoNames}
-            setCharInfoNames={setCharInfoNames}
-            // 캐릭터가 없으면 이름 입력칸에 직접 적은 값을 쓴다.
-            charPromptName={
-              novel.characters.length > 0
-                ? (promptChar?.name ?? '')
-                : charPromptName
-            }
-            setCharPromptName={setCharPromptName}
-            charPromptInfo={charPromptInfo ?? promptChar?.info ?? ''}
-            setCharPromptInfo={setCharPromptInfo}
-            charImageName={imageChar?.name ?? ''}
-            setCharImageName={setCharImageName}
-            imageFile={imageFile}
-            setImageFile={setImageFile}
-            imagePreview={imagePreview}
-            setImagePreview={setImagePreview}
-            uploading={uploading}
-            setUploading={setUploading}
-            uploadDone={uploadDone}
-            setUploadDone={setUploadDone}
-          />
-        )}
-        {activeStep === 'scene' && (
-          <SceneStep
-            novel={novel}
-            scenePartId={partId(scenePartId)}
-            setScenePartId={setScenePartId}
-            sceneDQId={sceneDQId}
-            setSceneDQId={setSceneDQId}
-            sceneComposition={sceneComposition}
-            setSceneComposition={setSceneComposition}
-            sceneCharIds={sceneCharIds}
-            setSceneCharIds={setSceneCharIds}
-          />
-        )}
-      </div>
+      <PromptEditContext.Provider value={promptEdit}>
+        <div className="card" style={{ padding: 24 }}>
+          {activeStep === 'dq' && (
+            <DQStep
+              novel={novel}
+              dqChapters={dqChapters}
+              setDqChapters={setDqChapters}
+              dqCustomSummary={dqCustomSummary}
+              setDqCustomSummary={setDqCustomSummary}
+            />
+          )}
+          {activeStep === 'composition' && (
+            <CompositionStep
+              novel={novel}
+              compPartId={partId(compPartId)}
+              setCompPartId={setCompPartId}
+              compCustomDQ={compCustomDQ}
+              setCompCustomDQ={setCompCustomDQ}
+            />
+          )}
+          {activeStep === 'char-info' && (
+            <CharInfoStep
+              novel={novel}
+              charSubStep={charSubStep}
+              setCharSubStep={setCharSubStep}
+              charExtractInput={charExtractInput}
+              setCharExtractInput={setCharExtractInput}
+              extractedChars={extractedChars}
+              setExtractedChars={setExtractedChars}
+              charInfoNames={charInfoNames}
+              setCharInfoNames={setCharInfoNames}
+              // 캐릭터가 없으면 이름 입력칸에 직접 적은 값을 쓴다.
+              charPromptName={
+                novel.characters.length > 0
+                  ? (promptChar?.name ?? '')
+                  : charPromptName
+              }
+              setCharPromptName={setCharPromptName}
+              charPromptInfo={charPromptInfo ?? promptChar?.info ?? ''}
+              setCharPromptInfo={setCharPromptInfo}
+              charImageName={imageChar?.name ?? ''}
+              setCharImageName={setCharImageName}
+              imageFile={imageFile}
+              setImageFile={setImageFile}
+              imagePreview={imagePreview}
+              setImagePreview={setImagePreview}
+              uploading={uploading}
+              setUploading={setUploading}
+              uploadDone={uploadDone}
+              setUploadDone={setUploadDone}
+            />
+          )}
+          {activeStep === 'scene' && (
+            <SceneStep
+              novel={novel}
+              scenePartId={partId(scenePartId)}
+              setScenePartId={setScenePartId}
+              sceneDQId={sceneDQId}
+              setSceneDQId={setSceneDQId}
+              sceneComposition={sceneComposition}
+              setSceneComposition={setSceneComposition}
+              sceneCharIds={sceneCharIds}
+              setSceneCharIds={setSceneCharIds}
+            />
+          )}
+        </div>
+      </PromptEditContext.Provider>
     </div>
   );
 }
