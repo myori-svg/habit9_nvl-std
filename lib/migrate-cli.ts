@@ -1,4 +1,5 @@
-// migrate-novel · rollback-novel · migrate-all 스크립트의 공통 실행부 (SA-06 S2·S3).
+// migrate-novel · rollback-novel · migrate-all · strip-legacy 스크립트의 공통 실행부
+// (SA-06 S2·S3·S4).
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
@@ -14,6 +15,7 @@ import {
   reportStatus,
   rollbackNovel,
 } from './migrate-run.ts';
+import { readStripOptions, stripLegacy } from './strip-legacy.ts';
 
 function readOptions(kind: Kind, argv: string[]) {
   const { values, positionals } = parseArgs({
@@ -104,7 +106,8 @@ type Open = () => Promise<{ store: MigrateStore; close(): Promise<void> }>;
 // newDeps는 실행 id가 새로운 Deps를 만든다(소설마다 하나).
 async function withStore(
   open: Open,
-  work: (store: MigrateStore, newDeps: () => Deps) => Promise<void>
+  work: (store: MigrateStore, newDeps: () => Deps) => Promise<void>,
+  onSignal = '멈추고 동결을 정리해요. 잠시 기다려 주세요'
 ): Promise<void> {
   // 터미널이 닫혀(SIGHUP) 출력이 실패해도 동결 해제는 끝까지 한다.
   process.stdout.on('error', () => {});
@@ -113,7 +116,7 @@ async function withStore(
   for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
     // 여러 번 받아도 정리가 끝날 때까지 종료하지 않는다(강제 종료는 SIGKILL).
     process.on(name, () => {
-      console.error(`${name}: 멈추고 동결을 정리해요. 잠시 기다려 주세요`);
+      console.error(`${name}: ${onSignal}`);
       controller.abort();
     });
   }
@@ -163,4 +166,23 @@ export async function runBulkCli(
       takeDump: dumper(parsed.base),
     });
   });
+}
+
+export async function runStripCli(argv: string[], open: Open): Promise<void> {
+  let options: ReturnType<typeof readStripOptions>;
+  try {
+    // 보존 기간 전의 --apply는 운영 DB에 접속하기 전에 거부한다.
+    options = readStripOptions(argv, Date.now());
+  } catch (e) {
+    console.error((e as Error).message);
+    process.exitCode = 2;
+    return;
+  }
+  await withStore(
+    open,
+    async (store, newDeps) => {
+      await stripLegacy(store, newDeps(), options);
+    },
+    '안전한 곳에서 멈춰요. 잠시 기다려 주세요'
+  );
 }

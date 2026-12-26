@@ -10,6 +10,7 @@ import {
 import {
   assembleV2,
   FREEZE_FIELDS,
+  LEGACY_FIELDS,
   legacyView,
   novelDiff,
   V2_META_FIELDS,
@@ -23,6 +24,9 @@ export interface CompareOptions {
   allow?: readonly (typeof ALLOWABLE_FIELDS)[number][];
   // 지정하면 after의 모든 소설이 이 schemaVersion이어야 한다.
   expectSchemaVersion?: number;
+  // S4 전후 비교: 버전 2 소설의 옛 characters·parts가 통째로 제거된 것과 그 쓰기의
+  // updatedAt은 허용하고, after에 옛 필드가 남은 소설이 없어야 한다.
+  expectStripped?: boolean;
 }
 
 const PATH_LIMIT = 100;
@@ -121,13 +125,30 @@ export function checkPartCounts(data: DumpData): {
   return { checked: v2.length, problems };
 }
 
+// before에는 옛 characters·parts가 있었고 after에는 둘 다 없는 버전 2 소설.
+export function strippedNovels(before: DumpData, after: DumpData): string[] {
+  const next = new Map(after.novels.map((n) => [n.__id, n]));
+  return before.novels
+    .filter((doc) => {
+      const other = next.get(doc.__id);
+      return (
+        doc.schemaVersion === 2 &&
+        other?.schemaVersion === 2 &&
+        LEGACY_FIELDS.some((k) => k in doc) &&
+        !LEGACY_FIELDS.some((k) => k in other)
+      );
+    })
+    .map((n) => n.__id);
+}
+
 export function compareDumps(
   before: DumpData,
   after: DumpData,
-  { allow = [], expectSchemaVersion }: CompareOptions = {}
+  { allow = [], expectSchemaVersion, expectStripped }: CompareOptions = {}
 ): string[] {
   const problems: string[] = [];
   const crossed = new Set<string>();
+  const stripped = new Set(expectStripped ? strippedNovels(before, after) : []);
   for (const name of DUMP_COLLECTIONS) {
     const allowed: readonly string[] = name === 'novels' ? allow : [];
     const index = (side: string, docs: DumpData[typeof name]) => {
@@ -169,6 +190,12 @@ export function compareDumps(
         !(before.subdocs && after.subdocs)
       ) {
         problems.push(`novels/${id}: 하위 컬렉션이 없는 덤프라 비교할 수 없음`);
+      }
+      if (name === 'novels' && stripped.has(id)) {
+        for (const key of [...LEGACY_FIELDS, 'updatedAt']) {
+          delete doc[key];
+          delete other[key];
+        }
       }
       // 동결을 풀면 남는 migrating: false는 없는 것과 같다.
       if (name === 'novels') {
@@ -237,6 +264,15 @@ export function compareDumps(
         problems.push(
           `novels/${doc.__id}: after의 schemaVersion이 ${expectSchemaVersion}이 아님`
         );
+      }
+    }
+  }
+  if (expectStripped) {
+    // 같은 상태의 덤프 둘을 비교하고 PASS로 읽지 않게 한다.
+    if (stripped.size === 0) problems.push('옛 필드를 지운 소설이 없음');
+    for (const doc of after.novels) {
+      if (LEGACY_FIELDS.some((k) => k in doc)) {
+        problems.push(`novels/${doc.__id}: after에 옛 필드가 남아 있음`);
       }
     }
   }
