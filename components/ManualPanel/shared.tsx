@@ -431,7 +431,7 @@ if (typeof window !== 'undefined') {
 
 // 고친 내용이 있는 동안 새로고침·창 닫기와 뒤로가기·앞으로가기 전에 묻는다.
 // 새로고침의 안내 문구는 브라우저가 정한다.
-function useAskBeforeLeaving(
+export function useAskBeforeLeaving(
   edited: boolean,
   guard: React.RefObject<PromptEditGuard | null>
 ) {

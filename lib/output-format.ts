@@ -71,6 +71,41 @@ export function splitCompositionScenes(compositionPrompt: string): SceneSplit {
   };
 }
 
+// 저장된 구도 프롬프트에서 장면 하나의 글만 바꾼다. 제목·라벨·다른 장면은 그대로
+// 둔다. 바꾼 뒤 다시 나눴을 때 그 장면만 달라지지 않으면(글에 '---'만 있는 줄이
+// 있는 경우 등) 다른 장면이 깨지므로 null을 돌려준다.
+export function replaceCompositionScene(
+  compositionPrompt: string,
+  slot: keyof SceneSplit,
+  text: string
+): string | null {
+  const parts = stripCodeFence(compositionPrompt)
+    .split(PART_DELIMITER_PATTERN)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const hasLabel = parts.some((part) =>
+    SCENE_SLOTS.some((s) => SCENE_LABELS[s].test(part))
+  );
+  const index = hasLabel
+    ? parts.findLastIndex((part) => SCENE_LABELS[slot].test(part))
+    : SCENE_SLOTS.indexOf(slot) + (parts.length >= 4 ? 1 : 0);
+  if (!parts[index]) return null;
+
+  const scene = text.trim();
+  const label = parts[index].match(SCENE_LABELS[slot])?.[0] ?? '';
+  parts[index] = `${label}${scene}`;
+  const next = parts.join(`\n${PART_DELIMITER}\n`);
+
+  const expected = {
+    ...splitCompositionScenes(compositionPrompt),
+    [slot]: scene,
+  };
+  const actual = splitCompositionScenes(next);
+  return scene && SCENE_SLOTS.every((s) => actual[s] === expected[s])
+    ? next
+    : null;
+}
+
 // ── Auto Mode: Gemini 응답 스키마 + 조립 ─────────────────────────────
 
 export interface QuestionItem {
