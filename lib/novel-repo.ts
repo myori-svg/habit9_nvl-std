@@ -19,7 +19,13 @@ import {
   runTransaction,
   setDoc,
 } from 'firebase/firestore';
-import type { Character, DiscussionQuestion, Novel, NovelPart } from '@/types';
+import type {
+  Character,
+  DiscussionQuestion,
+  Novel,
+  NovelPart,
+  SceneSlot,
+} from '@/types';
 import { uploadImageToBlob } from './blob-upload';
 import { db } from './firebase';
 import { createSerialByKey } from './inflight';
@@ -48,6 +54,7 @@ import {
   planDeleteParts,
   planReplaceQuestions,
   planReplaceSetupResult,
+  planSelectSceneVersion,
   planUpdateQuestion,
   runNovelMutation,
   withVersion,
@@ -95,6 +102,13 @@ export interface NovelRepo {
     partId: string,
     dqId: string,
     patch: QuestionPatch
+  ): Promise<WriteReceipt | null>;
+  selectSceneVersion(
+    novelId: string,
+    partId: string,
+    dqId: string,
+    slot: SceneSlot,
+    url: string
   ): Promise<WriteReceipt | null>;
   replaceQuestions(
     novelId: string,
@@ -267,6 +281,14 @@ export const novelRepo: NovelRepo = {
       novelId,
       { parts: [partId], question: { partId, id: dqId } },
       (novel) => planUpdateQuestion(novel, partId, dqId, patch)
+    );
+  },
+
+  selectSceneVersion(novelId, partId, dqId, slot, url) {
+    return mutate(
+      novelId,
+      { parts: [partId], question: { partId, id: dqId } },
+      (novel) => planSelectSceneVersion(novel, partId, dqId, slot, url)
     );
   },
 

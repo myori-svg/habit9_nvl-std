@@ -7,6 +7,7 @@ import type {
   DiscussionQuestion,
   Novel,
   NovelPart,
+  SceneSlot,
 } from '../types/index';
 import {
   applyAddParts,
@@ -19,6 +20,7 @@ import {
   type QuestionPatch,
   stripUndefined,
 } from './novel-mutations.ts';
+import { sceneVersionsOf } from './scene-versions.ts';
 
 // 저장하려던 대상(소설·캐릭터·챕터·질문)이 서버 최신 문서에 없다. 그 사이에 다른
 // 쪽(서버 자동 생성, 다른 탭)이 바꾼 것이므로 조용히 넘기지 않고 호출한 쪽에 알린다.
@@ -151,6 +153,31 @@ export function planUpdateQuestion(
   return found
     ? { kind: 'write', update: { parts } }
     : { kind: 'missing', what: `question:${partId}/${dqId}` };
+}
+
+// 보관한 사진으로 되돌리는 패치. 이전 요청의 실패 표시도 지운다.
+export const selectScenePatch = (
+  slot: SceneSlot,
+  url: string
+): QuestionPatch => ({
+  sceneImages: { [slot]: { url, error: undefined, requestId: undefined } },
+});
+
+// 최신 기록에 남아 있는 사진일 때만 되돌린다. 그 사이 한도를 넘어 빠진 사진은 파일도
+// 지워졌다.
+export function planSelectSceneVersion(
+  novel: Novel,
+  partId: string,
+  dqId: string,
+  slot: SceneSlot,
+  url: string
+): MutationPlan {
+  const dq = novel.parts
+    ?.find((p) => p.id === partId)
+    ?.discussionQuestions.find((d) => d.id === dqId);
+  return dq && sceneVersionsOf(dq, slot).some((v) => v.url === url)
+    ? planUpdateQuestion(novel, partId, dqId, selectScenePatch(slot, url))
+    : { kind: 'missing', what: `scene:${partId}/${dqId}/${slot}` };
 }
 
 export function planReplaceQuestions(

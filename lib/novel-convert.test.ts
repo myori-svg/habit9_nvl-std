@@ -390,16 +390,9 @@ describe('fromV2 검증', () => {
   it('결과에 v2 전용 필드가 없다', () => {
     const docs = stripWarnings(toV2(manyQuestions));
     docs.meta.data.migrating = true;
-    docs.questions[0].data.selectedVersionId = { main: 'v1' };
     const back = fromV2(docs);
     assert.deepEqual(
-      findKeyPaths(back, [
-        'order',
-        'partCount',
-        'schemaVersion',
-        'migrating',
-        'selectedVersionId',
-      ]),
+      findKeyPaths(back, ['order', 'partCount', 'schemaVersion', 'migrating']),
       []
     );
   });

@@ -1,13 +1,13 @@
 import type { Timestamp } from 'firebase/firestore';
-import type { AutoRun, SceneImage, SceneSlot } from './index';
+import type { AutoRun, SceneImage, SceneSlot, SceneVersion } from './index';
 
 // ── Firestore 저장 구조 v2 (SA-06) ────────────────────────────────
 // novels/{novelId}                       NovelMetaV2
 //   ├─ characters/{charId}               CharacterDocV2
 //   ├─ parts/{partId}                    PartDocV2
 //   │    └─ questions/{dqId}             QuestionDocV2
-//   ├─ sceneVersions/{versionId}         SceneVersionDoc (후속 기능, 지금은 자리만)
-//   └─ feedbackBatches/{id}              (후속)
+//   └─ sceneVersions, feedbackBatches    규칙에만 있고 쓰지 않는다. 사진 보관 기록은
+//                                        QuestionDocV2.sceneVersions에 있다(AM-07)
 //
 // 문서 ID는 옛 배열 원소의 id를 그대로 쓴다. data에도 id를 남겨 옛 문서와 같은
 // 모양을 유지한다(조회 결과만으로 id를 알 수 있게).
@@ -65,20 +65,9 @@ export interface QuestionDocV2 {
   compositionPrompt: string;
   order: number;
   sceneImages?: Partial<Record<SceneSlot, PersistedSceneImage>>;
-  // 슬롯별로 사용자가 고른 버전(후속 버전 기능). toV2는 만들지 않는다.
-  selectedVersionId?: Partial<Record<SceneSlot, string>>;
+  sceneVersions?: Partial<Record<SceneSlot, SceneVersion[]>>;
   /** @deprecated 옛 문서의 sceneImageUrl을 잃지 않으려고 그대로 옮긴다. */
   sceneImageUrl?: string;
-}
-
-// 후속 버전 기능용 자리. 이번 단계에서는 읽고 쓰지 않는다.
-export interface SceneVersionDoc {
-  id: string;
-  partId: string;
-  questionId: string;
-  slot: SceneSlot;
-  url: string;
-  createdAt: string;
 }
 
 export interface V2Doc<T> {

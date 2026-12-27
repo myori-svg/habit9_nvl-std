@@ -40,6 +40,10 @@ export function addScenePaths(
         if (SCENE_SLOTS.includes(slot as SceneSlot))
           into.add(sceneImagePath(novelId, part.id, index, slot as SceneSlot));
       }
+      for (const version of Object.values(dq.sceneVersions ?? {}).flat()) {
+        const parsed = version?.url ? parseScenePathFromUrl(version.url) : null;
+        if (parsed) into.add(parsed);
+      }
       const legacy = (dq as { sceneImageUrl?: unknown }).sceneImageUrl;
       const parsed =
         typeof legacy === 'string' ? parseScenePathFromUrl(legacy) : null;

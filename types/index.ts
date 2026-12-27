@@ -75,6 +75,15 @@ export interface SceneImage {
   requestId?: string;
 }
 
+// 보관한 장면 사진 한 장. prompt·feedback은 이 사진을 만든 요청이고, 처음 자동 생성한
+// 사진에는 없다.
+export interface SceneVersion {
+  url: string;
+  createdAt?: string;
+  prompt?: string;
+  feedback?: string;
+}
+
 export interface DiscussionQuestion {
   id: string;
   text: string;
@@ -82,6 +91,8 @@ export interface DiscussionQuestion {
   // 구도 프롬프트의 3분할(본문/Option A/Option B) 구조를 그대로 따라가는
   // 장면 이미지 슬롯. Auto Mode 파이프라인이 채움.
   sceneImages?: Partial<Record<SceneSlot, SceneImage>>;
+  // 다시 만든 장면의 보관 기록(lib/scene-versions.ts). 오래된 것부터.
+  sceneVersions?: Partial<Record<SceneSlot, SceneVersion[]>>;
   /** @deprecated sceneImages.main으로 대체됨. 기존에 저장된 문서 호환용으로만 남김. */
   sceneImage?: string; // in-memory only
   /** @deprecated sceneImages.main으로 대체됨. */

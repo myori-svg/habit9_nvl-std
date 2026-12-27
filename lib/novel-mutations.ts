@@ -17,8 +17,10 @@ import type {
   NovelPart,
   SceneImage,
   SceneSlot,
+  SceneVersion,
 } from '../types/index';
 import { characterNameKey } from './character-table.ts';
+import { addSceneVersion } from './scene-versions.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -380,17 +382,62 @@ export function applySceneSlotWrite(
   opts: { runId?: string; isCurrentRun: IsCurrentRun; nowIso: string }
 ): NovelPart | null {
   if (!part.discussionQuestions.some((dq) => dq.id === dqId)) return null;
+  // 그 사이 다른 요청이 사진을 채웠으면 늦게 온 실패로 지우지 않는다.
+  const written = (dq: DiscussionQuestion): SceneImage => {
+    const existing = dq.sceneImages?.[slot];
+    return existing?.url && !value.url ? existing : value;
+  };
   return {
     ...part,
     discussionQuestions: part.discussionQuestions.map((dq) =>
       dq.id === dqId
-        ? { ...dq, sceneImages: { ...dq.sceneImages, [slot]: value } }
+        ? { ...dq, sceneImages: { ...dq.sceneImages, [slot]: written(dq) } }
         : dq
     ),
     autoRun:
       opts.runId && opts.isCurrentRun(part.autoRun, opts.runId)
         ? ({ ...part.autoRun, updatedAt: opts.nowIso } as AutoRun)
         : part.autoRun,
+  };
+}
+
+// 개별 재생성 결과를 쓴다. 성공하면 보관 기록에 더하고, 한도를 넘어 빠진 사진을
+// dropped로 알린다. 실패하면 쓰던 사진은 그대로 두고 실패 이유만 붙인다. 질문이 이미
+// 사라졌으면 null.
+export function applySceneRegeneration(
+  part: NovelPart,
+  dqId: string,
+  slot: SceneSlot,
+  requestId: string,
+  result: SceneVersion | { error: string }
+): { part: NovelPart; dropped: SceneVersion[] } | null {
+  const dq = part.discussionQuestions.find((d) => d.id === dqId);
+  if (!dq) return null;
+  let next: DiscussionQuestion;
+  let dropped: SceneVersion[] = [];
+  if ('error' in result) {
+    const image = { ...dq.sceneImages?.[slot], error: result.error, requestId };
+    next = { ...dq, sceneImages: { ...dq.sceneImages, [slot]: image } };
+  } else {
+    const added = addSceneVersion(dq, slot, result);
+    dropped = added.dropped;
+    next = {
+      ...dq,
+      sceneImages: {
+        ...dq.sceneImages,
+        [slot]: { url: result.url, requestId },
+      },
+      sceneVersions: { ...dq.sceneVersions, [slot]: added.versions },
+    };
+  }
+  return {
+    part: {
+      ...part,
+      discussionQuestions: part.discussionQuestions.map((d) =>
+        d.id === dqId ? next : d
+      ),
+    },
+    dropped,
   };
 }
 

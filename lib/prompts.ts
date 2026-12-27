@@ -19,6 +19,29 @@ export function buildCharacterImagePrompt(
   return `Style: ${getStyleRef(stylePrompt)}${styleNote}\n\n${textPrompt}`;
 }
 
+// 이미 만든 장면 사진을 피드백대로 고치는 프롬프트. 고칠 사진이 첫 번째 참조 이미지다.
+export function buildSceneFeedbackPrompt(
+  feedback: string,
+  characters: { name: string; textPrompt: string }[]
+): string {
+  const characterText =
+    characters.length > 0
+      ? `
+
+The other reference images show how the characters should look.
+
+<character prompts>
+${characters.map((c) => `{${c.name}}: ${c.textPrompt}`).join('\n\n')}`
+      : '';
+  return `Edit the first reference image. Apply only the changes requested in <feedback> (it may be written in Korean).
+- Keep everything the feedback does not mention unchanged: composition, characters, poses, colors, art style and framing
+- Do not add text to the image unless the feedback asks for it
+- 16:9 ratio
+
+<feedback>
+${feedback}${characterText}`;
+}
+
 export function parseChapters(
   summary: string
 ): { label: string; content: string }[] {
@@ -68,6 +91,16 @@ export function pickMentionedCharacters<T extends { name: string }>(
 ): T[] {
   const mentioned = extractCharNames(text).map((name) => name.toLowerCase());
   return characters.filter((c) => mentioned.includes(c.name.toLowerCase()));
+}
+
+// 글에 이름이 나오는지. {이름} 표기가 없는 피드백용이라 'Anna를'처럼 조사가 붙어도 찾고,
+// 'Anna' 안의 'Ann'은 찾지 않는다.
+export function mentionsName(text: string, name: string): boolean {
+  const escaped = name.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return (
+    escaped !== '' &&
+    new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, 'i').test(text)
+  );
 }
 
 // ── Template rendering ───────────────────────────────────────────

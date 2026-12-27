@@ -1,8 +1,9 @@
-import { fetchBlobImage } from '@/lib/image-url';
+import { fetchBlobImage, fetchSceneImage } from '@/lib/image-url';
 import {
   generateImageWithRetry,
   type ReferenceImage,
 } from '@/lib/openai-image';
+import { buildSceneFeedbackPrompt } from '@/lib/prompts';
 import { uploadSceneImageToBlob } from '@/lib/scene-image-storage';
 import type { SceneSlot } from '@/types';
 
@@ -74,21 +75,37 @@ export interface SceneImageRequest {
   styleRefImages?: ReferenceImage[];
   compositionPrompt: string;
   characters: SceneCharacterInput[];
+  // 있으면 이전 사진을 덮어쓰지 않고 따로 저장한다.
+  versionId?: string;
+  // 있으면 구도 프롬프트 대신 이 사진을 피드백대로 고친다.
+  edit?: { feedback: string; baseImageUrl: string };
 }
 
-// 장면 이미지 한 장을 만들어 보관함의 고정 자리에 올리고, 화면용 주소를 돌려준다.
+// 장면 이미지 한 장을 만들어 보관함에 올리고, 화면용 주소를 돌려준다.
 // Firestore 반영은 호출하는 쪽이 한다. 서버 백그라운드 작업에서만 호출되므로 요청
 // 한도 초과·일시적 오류는 기다렸다가 다시 시도한다.
 export async function generateSceneImageUrl(
   request: SceneImageRequest
 ): Promise<string> {
-  const prompt = buildScenePrompt(
-    request.stylePrompt,
-    request.compositionPrompt,
-    request.characters
-  );
+  const { edit } = request;
+  const prompt = edit
+    ? buildSceneFeedbackPrompt(edit.feedback, request.characters)
+    : buildScenePrompt(
+        request.stylePrompt,
+        request.compositionPrompt,
+        request.characters
+      );
+  // 고칠 때는 고칠 사진이 화풍의 기준이라 스타일 참고 이미지를 보내지 않는다.
   const referenceImages = await resolveSceneReferenceImages(
-    request.styleRefImages,
+    edit
+      ? [
+          await fetchSceneImage(
+            edit.baseImageUrl,
+            request.novelId,
+            request.partId
+          ),
+        ]
+      : request.styleRefImages,
     request.characters
   );
   const { imageBase64, imageMime } = await generateImageWithRetry(
@@ -101,6 +118,7 @@ export async function generateSceneImageUrl(
     request.dqIndex,
     request.slot,
     imageBase64,
-    imageMime
+    imageMime,
+    request.versionId
   );
 }
