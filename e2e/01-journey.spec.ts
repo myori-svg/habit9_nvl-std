@@ -308,15 +308,14 @@ test.describe('해피 패스', () => {
     const dq = async () =>
       (await chapter(novel, 'Chapter 1')).discussionQuestions[0];
     const before = (await dq()).sceneImages;
-    const mainCard = main(page)
-      .locator('div')
-      .filter({
-        has: page.getByRole('img', { name: '본문', exact: true }),
-      })
-      .filter({ has: page.getByRole('button', { name: '재생성' }) })
-      .last();
     await assertActive(page, novel);
-    await mainCard.getByRole('button', { name: '재생성' }).click();
+    await button(page, '본문 사진 크게 보기').first().click();
+    const dialog = page.getByRole('dialog', { name: 'Q1 · 본문' });
+    await dialog.getByText('프롬프트로 처음부터 다시 만들기').click();
+    await dialog
+      .getByRole('button', { name: '이 프롬프트로 다시 만들기' })
+      .click();
+    await dialog.getByRole('button', { name: '닫기' }).click();
 
     const second = await context.newPage();
     await openNovel(second, novel, 'tab=manual&step=composition');

@@ -396,6 +396,7 @@ export function TemplateEditor({
 export interface PromptEditGuard {
   edited: boolean;
   discard: () => void;
+  message?: string;
 }
 
 export const PromptEditContext = createContext<
@@ -409,7 +410,8 @@ export function confirmPromptChange(
   if (
     guard.current?.edited &&
     !window.confirm(
-      '고친 프롬프트가 있어요. 계속하면 고친 내용이 사라져요. 계속할까요?'
+      guard.current.message ??
+        '고친 프롬프트가 있어요. 계속하면 고친 내용이 사라져요. 계속할까요?'
     )
   )
     return false;

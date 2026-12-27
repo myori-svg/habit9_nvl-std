@@ -7,6 +7,7 @@ import type {
   GrammarJob,
   HistoryEntry,
   Novel,
+  SceneSlot,
 } from '@/types';
 import {
   deletePromptTemplate as fbDeletePromptTemplate,
@@ -31,6 +32,7 @@ import {
 } from './novel-mutations';
 import { createNovelPersister } from './novel-persist';
 import { novelRepo } from './novel-repo';
+import { selectScenePatch } from './novel-tx';
 import {
   connectNovels,
   followSelection,
@@ -109,6 +111,14 @@ interface AppStore {
     partId: string,
     dqId: string,
     data: Partial<DiscussionQuestion>
+  ) => Promise<void>;
+  // 보관한 장면 사진을 다시 쓴다.
+  selectSceneVersion: (
+    novelId: string,
+    partId: string,
+    dqId: string,
+    slot: SceneSlot,
+    url: string
   ) => Promise<void>;
   setPartDQs: (
     novelId: string,
@@ -331,6 +341,25 @@ export const useStore = create<AppStore>()(
             apply: (n) => ({
               ...n,
               parts: applyUpdateDQLocal(n.parts, partId, dqId, data),
+            }),
+          }
+        );
+      },
+
+      selectSceneVersion: async (novelId, partId, dqId, slot, url) => {
+        await persistWrite(
+          novelId,
+          () => novelRepo.selectSceneVersion(novelId, partId, dqId, slot, url),
+          {
+            written: (r) => r,
+            apply: (n) => ({
+              ...n,
+              parts: applyUpdateDQLocal(
+                n.parts,
+                partId,
+                dqId,
+                selectScenePatch(slot, url)
+              ),
             }),
           }
         );

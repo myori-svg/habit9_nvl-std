@@ -1,6 +1,6 @@
 'use client';
-import { Download, Pencil, RefreshCw, Sparkles, Square } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Pencil, RefreshCw, Sparkles, Square } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import {
   buildSceneWorkItems,
   isAutoRunInProgress,
@@ -12,7 +12,11 @@ import {
   replaceCompositionScene,
   splitCompositionScenes,
 } from '@/lib/output-format';
-import { pickMentionedCharacters, resolvePromptTemplate } from '@/lib/prompts';
+import {
+  mentionsName,
+  pickMentionedCharacters,
+  resolvePromptTemplate,
+} from '@/lib/prompts';
 import type { SceneCharacterInput } from '@/lib/scene-generation';
 import { useStore } from '@/lib/store';
 import type {
@@ -28,11 +32,9 @@ import type {
 import {
   type AutoGenCharStatus,
   AutoGenStatusList,
-  confirmPromptChange,
-  type PromptEditGuard,
   TemplateFallbackNotice,
-  useAskBeforeLeaving,
 } from './ManualPanel/shared';
+import SceneEditModal from './SceneEditModal';
 import { StyleReferenceCallout } from './StyleReferencePanel';
 
 interface Props {
@@ -51,14 +53,6 @@ const SCENE_REGEN_STALE_AFTER_MS = 6 * 60 * 1000;
 interface PendingRegen {
   requestId: string;
   startedAt: number;
-}
-
-// 열려 있는 장면 프롬프트 편집 칸. 한 번에 하나만 연다.
-interface SceneEdit {
-  dqId: string;
-  slot: SceneSlot;
-  base: string;
-  text: string;
 }
 
 const SLOT_LABELS: Record<SceneSlot, string> = {
@@ -175,7 +169,13 @@ function describePipeline(
 }
 
 export default function WorkPanel({ novel }: Props) {
-  const { promptTemplates, stopAutoRun, novelStatus, updateDQ } = useStore();
+  const {
+    promptTemplates,
+    stopAutoRun,
+    novelStatus,
+    updateDQ,
+    selectSceneVersion,
+  } = useStore();
   // 구독이 끊긴 소설은 낡은 값으로 생성을 시작하지 않는다.
   const notReady = novelStatus[novel.id] !== undefined;
   const [selectedPartId, setSelectedPartId] = useState<string>(
@@ -194,9 +194,11 @@ export default function WorkPanel({ novel }: Props) {
     Record<string, PendingRegen>
   >({});
 
-  const [sceneEdit, setSceneEdit] = useState<SceneEdit | null>(null);
-  const [savingEdit, setSavingEdit] = useState(false);
-  const [editError, setEditError] = useState('');
+  // 크게 열어 둔 장면
+  const [openScene, setOpenScene] = useState<{
+    dqId: string;
+    slot: SceneSlot;
+  } | null>(null);
 
   const selectedPart = novel.parts.find((p) => p.id === selectedPartId);
   const autoRun = selectedPart?.autoRun;
@@ -235,24 +237,8 @@ export default function WorkPanel({ novel }: Props) {
   const errorMessage =
     requestError || (autoRun?.status === 'error' ? autoRun.error : '');
 
-  // 다른 소설로 옮기는 등 편집하던 질문이 화면에 없으면 묻지 않는다.
-  const editChanged =
-    sceneEdit !== null &&
-    sceneEdit.text !== sceneEdit.base &&
-    Boolean(
-      selectedPart?.discussionQuestions.some((d) => d.id === sceneEdit.dqId)
-    );
-  const editGuard = useRef<PromptEditGuard | null>(null);
-  useEffect(() => {
-    editGuard.current = {
-      edited: editChanged,
-      discard: () => setSceneEdit(null),
-    };
-  }, [editChanged]);
-  useAskBeforeLeaving(editChanged, editGuard);
-
   const selectPart = (partId: string) => {
-    if (partId === selectedPartId || !confirmPromptChange(editGuard)) return;
+    if (partId === selectedPartId) return;
     setSelectedPartId(partId);
     setItemStatus({});
     setPendingRegens({});
@@ -269,10 +255,11 @@ export default function WorkPanel({ novel }: Props) {
       const [dqId, slot] = key.split(':') as [string, SceneSlot];
       const image = selectedPart?.discussionQuestions.find((d) => d.id === dqId)
         ?.sceneImages?.[slot];
-      if (image?.requestId === pending.requestId && image.url) {
-        resolved[key] = { state: 'done', message: '완료 — 자동 저장됨' };
-      } else if (image?.requestId === pending.requestId && image.error) {
+      // 실패해도 이전 사진의 주소는 남아 있으므로 실패를 먼저 본다.
+      if (image?.requestId === pending.requestId && image.error) {
         resolved[key] = { state: 'error', message: image.error };
+      } else if (image?.requestId === pending.requestId && image.url) {
+        resolved[key] = { state: 'done', message: '완료 — 자동 저장됨' };
       } else if (now - pending.startedAt > SCENE_REGEN_STALE_AFTER_MS) {
         resolved[key] = {
           state: 'error',
@@ -298,7 +285,9 @@ export default function WorkPanel({ novel }: Props) {
     dqId: string,
     dqIndex: number,
     slot: SceneSlot,
-    text: string
+    text: string,
+    // 있으면 새로 그리지 않고 이 사진을 피드백대로 고친다.
+    edit?: { baseImageUrl: string; feedback: string }
   ): Promise<void> => {
     if (notReady) {
       setRequestError(NOT_READY_MESSAGE);
@@ -331,9 +320,15 @@ export default function WorkPanel({ novel }: Props) {
           styleRefImages: novel.styleRefImages,
           stylePrompt: novel.stylePrompt,
           compositionPrompt: text,
-          characters: pickMentionedCharacters(text, novel.characters).map(
-            toSceneCharacterInput
-          ),
+          // 피드백에는 {이름} 표기 없이 이름만 적기 쉬워서 이름이 나오면 함께 보낸다.
+          characters: novel.characters
+            .filter(
+              (c) =>
+                pickMentionedCharacters(text, [c]).length > 0 ||
+                (edit && mentionsName(edit.feedback, c.name))
+            )
+            .map(toSceneCharacterInput),
+          ...edit,
         }),
       });
       const data = await res.json().catch(() => null);
@@ -433,24 +428,18 @@ export default function WorkPanel({ novel }: Props) {
     generateSceneForSlot(dq.id, dqIndex, slot, text);
   };
 
-  const toggleSceneEdit = (dqId: string, slot: SceneSlot, base: string) => {
-    if (savingEdit || !confirmPromptChange(editGuard)) return;
-    setEditError('');
-    const isOpen = sceneEdit?.dqId === dqId && sceneEdit.slot === slot;
-    setSceneEdit(isOpen ? null : { dqId, slot, base, text: base });
-  };
-
   // 고친 글을 질문에 먼저 저장하고(다음 재생성·이어서 생성에도 쓰이도록) 그 장면
-  // 한 장만 다시 만든다. 저장하지 못하면 그림도 만들지 않고 편집 칸을 그대로 둔다.
-  const submitSceneEdit = async (dq: DiscussionQuestion, dqIndex: number) => {
-    if (!selectedPart || !sceneEdit || busy || savingEdit) return;
-    if (notReady) {
-      setEditError(NOT_READY_MESSAGE);
-      return;
-    }
-    const { slot } = sceneEdit;
+  // 한 장만 다시 만든다. 저장하지 못하면 던지고 그림도 만들지 않는다.
+  const regenerateWithPrompt = async (
+    dq: DiscussionQuestion,
+    dqIndex: number,
+    slot: SceneSlot,
+    edited: string
+  ) => {
+    if (!selectedPart || busy) return;
+    if (notReady) throw new Error(NOT_READY_MESSAGE);
     const text = normalizeCharacterNames(
-      sceneEdit.text.trim(),
+      edited.trim(),
       novel.characters.map((c) => c.name)
     );
     const compositionPrompt = replaceCompositionScene(
@@ -458,25 +447,64 @@ export default function WorkPanel({ novel }: Props) {
       slot,
       text
     );
-    if (compositionPrompt === null) {
-      setEditError(
+    if (compositionPrompt === null)
+      throw new Error(
         "이대로는 저장할 수 없어요. '---'만 있는 줄이나 'Option A Prompt:' 같은 제목 줄이 있으면 지워주세요."
       );
-      return;
-    }
-    setEditError('');
-    setSavingEdit(true);
-    try {
-      if (compositionPrompt !== dq.compositionPrompt)
+    if (compositionPrompt !== dq.compositionPrompt) {
+      try {
         await updateDQ(novel.id, selectedPart.id, dq.id, { compositionPrompt });
-    } catch (e) {
-      setEditError(`저장하지 못해서 사진을 만들지 않았어요 — ${String(e)}`);
-      return;
-    } finally {
-      setSavingEdit(false);
+      } catch (e) {
+        throw new Error(
+          `저장하지 못해서 사진을 만들지 않았어요 — ${String(e)}`
+        );
+      }
     }
-    setSceneEdit(null);
     generateSceneForSlot(dq.id, dqIndex, slot, text);
+  };
+
+  const revertScene = async (dqId: string, slot: SceneSlot, url: string) => {
+    if (!selectedPart) return;
+    if (notReady) throw new Error(NOT_READY_MESSAGE);
+    await selectSceneVersion(novel.id, selectedPart.id, dqId, slot, url);
+    setItemStatus(({ [slotKey(dqId, slot)]: _done, ...rest }) => rest);
+  };
+
+  const openIndex =
+    selectedPart?.discussionQuestions.findIndex(
+      (d) => d.id === openScene?.dqId
+    ) ?? -1;
+  const openDq = selectedPart?.discussionQuestions[openIndex];
+
+  const renderSceneModal = (dq: DiscussionQuestion, slot: SceneSlot) => {
+    const prompt = splitCompositionScenes(dq.compositionPrompt)[slot];
+    const status = slotStatus[slotKey(dq.id, slot)];
+    return (
+      <SceneEditModal
+        key={slotKey(dq.id, slot)}
+        title={`Q${openIndex + 1} · ${SLOT_LABELS[slot]}`}
+        dq={dq}
+        slot={slot}
+        prompt={prompt}
+        characters={novel.characters}
+        running={status?.state === 'running'}
+        failure={
+          status?.state === 'error'
+            ? status.message
+            : dq.sceneImages?.[slot]?.error
+        }
+        disabled={busy || notReady}
+        onFeedback={(baseImageUrl, feedback) =>
+          generateSceneForSlot(dq.id, openIndex, slot, prompt, {
+            baseImageUrl,
+            feedback,
+          })
+        }
+        onPrompt={(text) => regenerateWithPrompt(dq, openIndex, slot, text)}
+        onSelect={(url) => revertScene(dq.id, slot, url)}
+        onClose={() => setOpenScene(null)}
+      />
+    );
   };
 
   return (
@@ -544,9 +572,7 @@ export default function WorkPanel({ novel }: Props) {
               <button
                 type="button"
                 className="btn-gold"
-                onClick={() => {
-                  if (confirmPromptChange(editGuard)) startAutoRun('full');
-                }}
+                onClick={() => startAutoRun('full')}
                 disabled={busy || !selectedPart.content}
                 style={{
                   display: 'flex',
@@ -679,41 +705,15 @@ export default function WorkPanel({ novel }: Props) {
                   slotStatus={slotStatus}
                   regenerateDisabled={busy}
                   onRegenerate={(slot) => handleRegenerateSlot(dq, i, slot)}
-                  edit={sceneEdit?.dqId === dq.id ? sceneEdit : null}
-                  onToggleEdit={(slot, text) =>
-                    toggleSceneEdit(dq.id, slot, text)
-                  }
-                  editor={
-                    sceneEdit?.dqId === dq.id && (
-                      <SceneEditor
-                        edit={sceneEdit}
-                        characters={novel.characters}
-                        hasImage={Boolean(
-                          dq.sceneImages?.[sceneEdit.slot]?.url
-                        )}
-                        saving={savingEdit}
-                        disabled={
-                          busy ||
-                          slotStatus[slotKey(dq.id, sceneEdit.slot)]?.state ===
-                            'running'
-                        }
-                        error={editError}
-                        onChange={(text) =>
-                          setSceneEdit((prev) => prev && { ...prev, text })
-                        }
-                        onCancel={() =>
-                          toggleSceneEdit(dq.id, sceneEdit.slot, sceneEdit.base)
-                        }
-                        onSubmit={() => submitSceneEdit(dq, i)}
-                      />
-                    )
-                  }
+                  onOpen={(slot) => setOpenScene({ dqId: dq.id, slot })}
                 />
               ))}
             </div>
           )}
         </>
       )}
+
+      {openScene && openDq && renderSceneModal(openDq, openScene.slot)}
 
       <style>{`@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`}</style>
     </div>
@@ -726,18 +726,14 @@ function DQCard({
   slotStatus,
   regenerateDisabled,
   onRegenerate,
-  edit,
-  onToggleEdit,
-  editor,
+  onOpen,
 }: {
   index: number;
   dq: DiscussionQuestion;
   slotStatus: Record<string, AutoGenCharStatus>;
   regenerateDisabled: boolean;
   onRegenerate: (slot: SceneSlot) => void;
-  edit: SceneEdit | null;
-  onToggleEdit: (slot: SceneSlot, text: string) => void;
-  editor: React.ReactNode;
+  onOpen: (slot: SceneSlot) => void;
 }) {
   const split = splitCompositionScenes(dq.compositionPrompt);
   const slotTexts: Record<SceneSlot, string> = {
@@ -769,99 +765,14 @@ function DQCard({
             <SceneSlotCard
               key={slot}
               slot={slot}
-              editing={edit?.slot === slot}
-              onToggleEdit={() => onToggleEdit(slot, text)}
               image={dq.sceneImages?.[slot]}
               status={slotStatus[slotKey(dq.id, slot)]}
               regenerateDisabled={regenerateDisabled}
               onRegenerate={() => onRegenerate(slot)}
+              onOpen={() => onOpen(slot)}
             />
           );
         })}
-      </div>
-      {editor}
-    </div>
-  );
-}
-
-function SceneEditor({
-  edit,
-  characters,
-  hasImage,
-  saving,
-  disabled,
-  error,
-  onChange,
-  onCancel,
-  onSubmit,
-}: {
-  edit: SceneEdit;
-  characters: Character[];
-  hasImage: boolean;
-  saving: boolean;
-  disabled: boolean;
-  error: string;
-  onChange: (text: string) => void;
-  onCancel: () => void;
-  onSubmit: () => void;
-}) {
-  const names = pickMentionedCharacters(edit.text, characters).map(
-    (c) => c.name
-  );
-  return (
-    <div style={{ marginTop: 14 }}>
-      <label
-        htmlFor="scene-prompt-edit"
-        style={{ fontSize: 11, color: 'var(--ink-soft)' }}
-      >
-        {SLOT_LABELS[edit.slot]} 프롬프트
-      </label>
-      <textarea
-        id="scene-prompt-edit"
-        className="input-field"
-        value={edit.text}
-        disabled={saving}
-        onChange={(e) => onChange(e.target.value)}
-        style={{
-          width: '100%',
-          height: 180,
-          margin: '6px 0',
-          padding: '10px 12px',
-          fontSize: 12,
-          lineHeight: 1.7,
-          resize: 'vertical',
-          boxSizing: 'border-box',
-        }}
-      />
-      <p style={{ fontSize: 11, color: 'var(--ink-soft)', margin: '0 0 10px' }}>
-        함께 보낼 캐릭터: {names.length > 0 ? names.join(', ') : '없음'} —
-        이름을 {'{이름}'}처럼 중괄호로 감싸야 캐릭터 그림이 함께 들어가요.
-        {hasImage && ' 새 사진이 나오면 지금 사진은 사라져요.'}
-      </p>
-      {error && (
-        <div className="alert-error" style={{ marginBottom: 10 }}>
-          {error}
-        </div>
-      )}
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <button
-          type="button"
-          className="btn-gold"
-          onClick={onSubmit}
-          disabled={disabled || saving || !edit.text.trim()}
-          style={{ fontSize: 12, padding: '8px 16px' }}
-        >
-          {saving ? '저장 중…' : '이 프롬프트로 다시 만들기'}
-        </button>
-        <button
-          type="button"
-          className="btn-ghost"
-          onClick={onCancel}
-          disabled={saving}
-          style={{ fontSize: 12, padding: '8px 16px' }}
-        >
-          취소
-        </button>
       </div>
     </div>
   );
@@ -869,20 +780,18 @@ function SceneEditor({
 
 function SceneSlotCard({
   slot,
-  editing,
-  onToggleEdit,
   image,
   status,
   regenerateDisabled,
   onRegenerate,
+  onOpen,
 }: {
   slot: SceneSlot;
-  editing: boolean;
-  onToggleEdit: () => void;
   image?: SceneImage;
   status?: AutoGenCharStatus;
   regenerateDisabled: boolean;
   onRegenerate: () => void;
+  onOpen: () => void;
 }) {
   const running = status?.state === 'running';
   const imgSrc = image?.url;
@@ -926,36 +835,18 @@ function SceneSlotCard({
               border: '1px solid var(--border)',
             }}
           />
-          <div
+          <button
+            type="button"
+            onClick={onOpen}
+            aria-label={`${SLOT_LABELS[slot]} 사진 크게 보기`}
             style={{
               position: 'absolute',
-              bottom: 6,
-              right: 6,
-              display: 'flex',
-              gap: 4,
+              inset: 0,
+              border: 'none',
+              background: 'none',
+              cursor: 'zoom-in',
             }}
-          >
-            {/* Blob 주소는 다른 도메인이라 download 속성이 안 먹을 수 있어 새
-                탭으로 열어서 직접 저장하게 한다. */}
-            <a
-              href={imgSrc}
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{ ...iconBtnStyle, textDecoration: 'none' }}
-              aria-label="원본 이미지 새 탭에서 열기"
-            >
-              <Download size={11} />
-            </a>
-            <button
-              type="button"
-              onClick={onRegenerate}
-              disabled={regenerateDisabled}
-              style={{ ...iconBtnStyle, ...disabledStyle }}
-              aria-label="재생성"
-            >
-              <RefreshCw size={11} />
-            </button>
-          </div>
+          />
         </div>
       ) : (
         <button
@@ -994,36 +885,19 @@ function SceneSlotCard({
           {failureMessage}
         </p>
       )}
-      {!running && (
-        <button
-          type="button"
-          className="btn-ghost btn-sm"
-          onClick={onToggleEdit}
-          aria-expanded={editing}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 4,
-            marginTop: 6,
-          }}
-        >
-          <Pencil size={10} /> 프롬프트 수정
-        </button>
-      )}
+      <button
+        type="button"
+        className="btn-ghost btn-sm"
+        onClick={onOpen}
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 4,
+          marginTop: 6,
+        }}
+      >
+        <Pencil size={10} /> {imgSrc ? '사진 고치기' : '프롬프트 수정'}
+      </button>
     </div>
   );
 }
-
-const iconBtnStyle = {
-  width: 22,
-  height: 22,
-  borderRadius: '50%',
-  background: 'var(--overlay-strong)',
-  border: 'none',
-  color: 'white',
-  cursor: 'pointer',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  padding: 0,
-} as const;

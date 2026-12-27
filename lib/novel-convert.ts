@@ -187,6 +187,7 @@ const QUESTION_KEYS = [
   'text',
   'compositionPrompt',
   'sceneImages',
+  'sceneVersions',
   'sceneImageUrl',
 ];
 const QUESTION_IGNORED = ['sceneImage', 'sceneMime'];
@@ -364,7 +365,7 @@ function checkDataId(kind: string, docId: string, data: { id?: string }) {
 }
 
 // v2 문서들을 옛 Novel 모양으로 조립한다. 문서가 들어온 순서는 상관없다.
-// order·partCount·schemaVersion·migrating·selectedVersionId·meta의 updatedAt은 결과에
+// order·partCount·schemaVersion·migrating·meta의 updatedAt은 결과에
 // 넣지 않는다.
 export function fromV2(docs: NovelV2Docs): Novel {
   const { meta } = docs;
