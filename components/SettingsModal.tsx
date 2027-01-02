@@ -9,16 +9,8 @@ export default function SettingsModal({ onClose }: { onClose: () => void }) {
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(26,20,16,0.5)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 100,
-        backdropFilter: 'blur(2px)',
-      }}
+      className="modal-overlay"
+      style={{ zIndex: 100 }}
     >
       <div className="card fade-up" style={{ width: 460, padding: 28 }}>
         <div
@@ -52,8 +44,8 @@ export default function SettingsModal({ onClose }: { onClose: () => void }) {
         <div
           style={{
             padding: '12px 14px',
-            background: 'rgba(201,168,76,0.08)',
-            border: '1px solid rgba(201,168,76,0.3)',
+            background: 'var(--gold-tint-weak)',
+            border: '1px solid var(--gold-border)',
             fontSize: 12,
             lineHeight: 1.6,
             color: 'var(--ink-soft)',

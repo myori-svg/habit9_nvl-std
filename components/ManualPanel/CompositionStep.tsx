@@ -10,8 +10,10 @@ import { useStore } from '@/lib/store';
 import type { Novel } from '@/types';
 import {
   PromptBox,
+  ReselectOption,
   SaveCompositionBox,
   TemplateFallbackNotice,
+  useConfirmPromptChange,
 } from './shared';
 
 interface Props {
@@ -30,6 +32,7 @@ export default function CompositionStep({
   setCompCustomDQ,
 }: Props) {
   const { promptTemplates } = useStore();
+  const confirmPromptChange = useConfirmPromptChange();
   const compPart = novel.parts.find((p) => p.id === compPartId);
   const questionItems = (() => {
     if (novel.parts.length > 0 && compPart) {
@@ -52,16 +55,22 @@ export default function CompositionStep({
     getPromptedCharacterNames(novel.characters)
   );
 
+  // 복사하거나 글을 적으면 지금 보이는 챕터를 고른 것으로 고정한다.
+  const pinPart = () => setCompPartId((current) => current || compPartId);
+
   return (
     <div>
       {novel.parts.length > 0 ? (
         <div style={{ marginBottom: 16 }}>
           <select
             value={compPartId}
-            onChange={(e) => setCompPartId(e.target.value)}
+            onChange={(e) => {
+              if (confirmPromptChange()) setCompPartId(e.target.value);
+            }}
             className="input-field"
             style={{ flex: 1, fontSize: 12 }}
           >
+            {!compPart && <ReselectOption />}
             {novel.parts.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.label}
@@ -87,8 +96,13 @@ export default function CompositionStep({
         label="ChatGPT에 붙여넣을 프롬프트"
         templateKey="composition"
         appendix={COMPOSITION_OUTPUT_FORMAT_INSTRUCTION}
+        onUse={pinPart}
       />
-      <SaveCompositionBox novel={novel} compPartId={compPartId} />
+      <SaveCompositionBox
+        novel={novel}
+        compPartId={compPartId}
+        onType={pinPart}
+      />
     </div>
   );
 }

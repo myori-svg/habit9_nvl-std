@@ -1,10 +1,26 @@
 'use client';
 import { Check, Copy, RefreshCw, X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   normalizeCharacterNames,
   splitQuestionBlocks,
 } from '@/lib/output-format';
+import {
+  discardEdit,
+  followPrompt,
+  resetEdit,
+  restoreEdit,
+  shownPrompt,
+  startEdit,
+  typePrompt,
+} from '@/lib/prompt-edit';
 import {
   DEFAULT_PROMPT_TEMPLATES,
   getPromptedCharacterNames,
@@ -12,6 +28,13 @@ import {
   TEMPLATE_VARIABLES,
   validatePromptTemplate,
 } from '@/lib/prompts';
+import { describeSaveError } from '@/lib/save-error';
+import {
+  effectiveInfoTarget,
+  type InfoTarget,
+  infoTargetOnPromptUse,
+  NO_INFO_TARGET,
+} from '@/lib/selection';
 import { useStore } from '@/lib/store';
 import type { Novel } from '@/types';
 
@@ -57,9 +80,10 @@ export function AutoGenStatusList({
               gap: 8,
               fontSize: 12,
               padding: '5px 8px',
-              background: s.state === 'error' ? '#fff5f5' : 'white',
+              background: s.state === 'error' ? 'var(--danger-bg)' : 'white',
               border: '1px solid',
-              borderColor: s.state === 'error' ? '#fcc' : 'var(--border)',
+              borderColor:
+                s.state === 'error' ? 'var(--danger-border)' : 'var(--border)',
             }}
           >
             {onToggle && (
@@ -201,7 +225,7 @@ export function TemplateFallbackNotice({
       style={{
         marginBottom: 12,
         padding: '10px 14px',
-        background: '#fff5f5',
+        background: 'var(--danger-bg)',
         fontSize: 12,
         lineHeight: 1.6,
         color: 'var(--crimson)',
@@ -345,19 +369,17 @@ export function TemplateEditor({
           <div style={{ display: 'flex', gap: 8 }}>
             <button
               type="button"
-              className="btn-primary"
+              className="btn-primary btn-sm"
               onClick={handleSave}
               disabled={!canSave}
-              style={{ fontSize: 12, padding: '7px 16px' }}
             >
               {saved ? 'Saved!' : '양식 저장'}
             </button>
             {stored !== undefined && (
               <button
                 type="button"
-                className="btn-ghost"
+                className="btn-ghost btn-sm"
                 onClick={handleReset}
-                style={{ fontSize: 12, padding: '7px 16px' }}
               >
                 기본 양식으로 되돌리기
               </button>
@@ -369,11 +391,89 @@ export function TemplateEditor({
   );
 }
 
+// 화면에 떠 있는 프롬프트 상자(한 번에 하나)의 편집 상태. 선택이나 단계를 바꾸는 곳에서
+// 고친 내용을 버려도 되는지 물어볼 때 쓴다.
+export interface PromptEditGuard {
+  edited: boolean;
+  discard: () => void;
+  message?: string;
+}
+
+export const PromptEditContext = createContext<
+  React.RefObject<PromptEditGuard | null>
+>({ current: null });
+
+// 버려도 되면(고친 것이 없거나 사용자가 확인하면) true.
+export function confirmPromptChange(
+  guard: React.RefObject<PromptEditGuard | null>
+): boolean {
+  if (
+    guard.current?.edited &&
+    !window.confirm(
+      guard.current.message ??
+        '고친 프롬프트가 있어요. 계속하면 고친 내용이 사라져요. 계속할까요?'
+    )
+  )
+    return false;
+  guard.current?.discard();
+  return true;
+}
+
+export function useConfirmPromptChange() {
+  const guard = useContext(PromptEditContext);
+  return () => confirmPromptChange(guard);
+}
+
+// popstate는 등록한 순서대로 전달된다(capture도 소용없다). 탭·단계를 바꾸는 리스너는
+// 컴포넌트가 뜬 뒤에 등록되므로, 모듈을 읽을 때 먼저 등록해 두어야 막을 수 있다.
+let beforePopState: ((e: PopStateEvent) => void) | null = null;
+if (typeof window !== 'undefined') {
+  window.addEventListener('popstate', (e) => beforePopState?.(e));
+}
+
+// 고친 내용이 있는 동안 새로고침·창 닫기와 뒤로가기·앞으로가기 전에 묻는다.
+// 새로고침의 안내 문구는 브라우저가 정한다.
+export function useAskBeforeLeaving(
+  edited: boolean,
+  guard: React.RefObject<PromptEditGuard | null>
+) {
+  useEffect(() => {
+    if (!edited) return;
+    const url = window.location.href;
+    // 아직 없는 브라우저도 있다(없으면 아래에서 pushState로 돌아온다).
+    const nav = (
+      window as {
+        navigation?: {
+          currentEntry: { key: string } | null;
+          traverseTo: (key: string) => { finished: Promise<unknown> };
+        };
+      }
+    ).navigation;
+    const key = nav?.currentEntry?.key;
+
+    const onUnload = (e: BeforeUnloadEvent) => e.preventDefault();
+    // popstate는 주소가 이미 바뀐 뒤에 온다. 취소하면 탭·단계를 바꾸는 다른 리스너가
+    // 받지 못하게 막고 원래 주소로 돌아온다.
+    beforePopState = (e) => {
+      if (window.location.href === url || confirmPromptChange(guard)) return;
+      e.stopImmediatePropagation();
+      if (nav && key) nav.traverseTo(key).finished.catch(() => {});
+      else window.history.pushState(null, '', url);
+    };
+    window.addEventListener('beforeunload', onUnload);
+    return () => {
+      window.removeEventListener('beforeunload', onUnload);
+      beforePopState = null;
+    };
+  }, [edited, guard]);
+}
+
 export function PromptBox({
   prompt,
   label,
   templateKey,
   appendix,
+  onUse,
 }: {
   prompt: string;
   label?: string;
@@ -383,17 +483,39 @@ export function PromptBox({
   // 템플릿과 별개로 코드가 소유하는 출력 형식 안내. 복사할 때 프롬프트 뒤에
   // 붙고, 편집·템플릿 저장 대상이 아니다.
   appendix?: string;
+  // 프롬프트를 복사·수정할 때 부른다. 결과를 저장할 대상을 고정하는 데 쓴다.
+  onUse?: () => void;
 }) {
   const [copied, setCopied] = useState(false);
-  const [value, setValue] = useState(prompt);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const [state, setState] = useState(() => startEdit(prompt));
 
-  // 원본 prompt가 바뀌면 (다른 소설/캐릭터 선택 등) 편집 내용을 최신 값으로 리셋
+  // 원본 prompt가 바뀌면 새 프롬프트를 보여준다. 고친 내용은 다시 불러올 수 있다.
+  const current = followPrompt(state, prompt);
+  if (current !== state) setState(current);
+  const value = shownPrompt(current);
+  const edited = current.edit !== null;
+  const fullText = appendix ? `${value}\n\n${appendix}` : value;
+
+  const guard = useContext(PromptEditContext);
   useEffect(() => {
-    setValue(prompt);
-  }, [prompt]);
+    guard.current = { edited, discard: () => setState(discardEdit) };
+    return () => {
+      guard.current = null;
+    };
+  }, [guard, edited]);
+  useAskBeforeLeaving(edited, guard);
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(appendix ? `${value}\n\n${appendix}` : value);
+  const handleCopy = async () => {
+    onUse?.();
+    try {
+      await navigator.clipboard.writeText(fullText);
+    } catch {
+      setCopied(false);
+      setCopyFailed(true);
+      return;
+    }
+    setCopyFailed(false);
     setCopied(true);
     setTimeout(() => setCopied(false), 3000);
   };
@@ -416,7 +538,12 @@ export function PromptBox({
       <div style={{ position: 'relative' }}>
         <textarea
           value={value}
-          onChange={(e) => setValue(e.target.value)}
+          onChange={(e) => {
+            const text = e.target.value;
+            setState((s) => typePrompt(s, text));
+            onUse?.();
+          }}
+          onCopy={onUse}
           className="input-field"
           style={{
             background: 'var(--parchment)',
@@ -445,6 +572,53 @@ export function PromptBox({
           <CopyButton onCopy={handleCopy} copied={copied} />
         </div>
       </div>
+
+      {edited && (
+        <div style={editNoticeStyle}>
+          <span>
+            수정됨 — 고친 내용은 이번 복사에만 쓰이고 저장되지 않아요.
+          </span>
+          <button
+            type="button"
+            className="btn-ghost btn-sm"
+            onClick={() => setState(resetEdit)}
+          >
+            원래대로
+          </button>
+        </div>
+      )}
+      {current.lost !== null && (
+        <div style={editNoticeStyle}>
+          <span>프롬프트를 새로 만들었어요. 전에 고친 내용은 남아 있어요.</span>
+          <button
+            type="button"
+            className="btn-ghost btn-sm"
+            onClick={() => {
+              setState(restoreEdit);
+              onUse?.();
+            }}
+          >
+            고친 내용 다시 불러오기
+          </button>
+        </div>
+      )}
+      {copyFailed && (
+        <div role="alert" className="alert-error" style={{ marginTop: 8 }}>
+          <div style={{ marginBottom: 8 }}>
+            복사하지 못했어요. 아래 글을 눌러 전체 선택한 뒤 직접 복사해주세요
+            (Ctrl+C, 맥은 ⌘C).
+          </div>
+          <textarea
+            readOnly
+            aria-label="직접 복사할 프롬프트"
+            value={fullText}
+            onFocus={(e) => e.currentTarget.select()}
+            onCopy={onUse}
+            className="input-field"
+            style={{ fontSize: 12, height: 120, width: '100%' }}
+          />
+        </div>
+      )}
 
       {appendix && (
         <div style={{ marginTop: 8 }}>
@@ -486,7 +660,7 @@ export function PromptBox({
             position: 'fixed',
             inset: 0,
             zIndex: 200,
-            background: 'rgba(26,20,16,0.7)',
+            background: 'var(--overlay-strong)',
             backdropFilter: 'blur(4px)',
             display: 'flex',
             alignItems: 'center',
@@ -514,7 +688,7 @@ export function PromptBox({
                 width: 48,
                 height: 48,
                 borderRadius: '50%',
-                background: 'rgba(74,103,65,0.12)',
+                background: 'var(--sage-tint)',
                 border: '1px solid var(--sage)',
                 display: 'flex',
                 alignItems: 'center',
@@ -558,6 +732,16 @@ export function PromptBox({
   );
 }
 
+const editNoticeStyle = {
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  gap: 8,
+  marginTop: 8,
+  fontSize: 12,
+  color: 'var(--ink-soft)',
+} as const;
+
 const saveBoxStyle = {
   marginTop: 20,
   padding: 16,
@@ -573,7 +757,14 @@ export const saveLabelStyle = {
   marginBottom: 10,
 };
 
-function SaveButton({ saved }: { saved: boolean }) {
+function SaveButton({
+  saved,
+  saving = false,
+}: {
+  saved: boolean;
+  saving?: boolean;
+}) {
+  if (saving) return <>저장 중…</>;
   return saved ? (
     <>
       <Check size={12} /> Saved!
@@ -587,16 +778,22 @@ function SaveButton({ saved }: { saved: boolean }) {
 export function SaveCompositionBox({
   novel,
   compPartId,
+  onType,
 }: {
   novel: Novel;
   compPartId: string;
+  onType: () => void;
 }) {
-  const { updateDQ } = useStore();
+  const { updateDQ, watchSave } = useStore();
   const [value, setValue] = useState('');
   const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   const part = novel.parts.find((p) => p.id === compPartId);
-  if (!part || part.discussionQuestions.length === 0) return null;
+  const dqs = part?.discussionQuestions ?? [];
+  // 붙여넣은 글이 있으면 챕터가 없어져도 상자를 남겨 둔다.
+  if (dqs.length === 0 && !value) return null;
 
   // === 구분자로 자동 파싱. 프롬프트가 등록된 캐릭터는 등록된 이름 그대로 저장한다.
   const promptedNames = getPromptedCharacterNames(novel.characters);
@@ -604,22 +801,40 @@ export function SaveCompositionBox({
     normalizeCharacterNames(item, promptedNames)
   );
 
-  const dqs = part.discussionQuestions;
   const countMatch = parsed.length === dqs.length;
 
   const handleSaveAll = async () => {
-    for (let i = 0; i < dqs.length; i++) {
-      if (parsed[i]) {
-        await updateDQ(novel.id, compPartId, dqs[i].id, {
-          compositionPrompt: parsed[i],
-        });
+    if (saving) return;
+    const submitted = value;
+    setSaving(true);
+    setSaveError('');
+    let done = 0;
+    const reportLost = watchSave(novel.id);
+    try {
+      for (let i = 0; i < dqs.length; i++) {
+        if (!parsed[i]) continue;
+        try {
+          await updateDQ(novel.id, compPartId, dqs[i].id, {
+            compositionPrompt: parsed[i],
+          });
+          done++;
+        } catch (e) {
+          // 입력은 그대로 두어 다시 시도할 수 있게 한다. 앞 항목은 이미 저장됐다.
+          reportLost(e);
+          setSaveError(
+            `Q${i + 1}번 저장에 실패했어요 (앞서 ${done}개는 저장됨). ${describeSaveError(e)}`
+          );
+          return;
+        }
       }
+      setSaved(true);
+      setTimeout(() => {
+        setSaved(false);
+        setValue((current) => (current === submitted ? '' : current));
+      }, 1500);
+    } finally {
+      setSaving(false);
     }
-    setSaved(true);
-    setTimeout(() => {
-      setSaved(false);
-      setValue('');
-    }, 1500);
   };
 
   return (
@@ -639,24 +854,24 @@ export function SaveCompositionBox({
       <textarea
         className="input-field"
         value={value}
-        onChange={(e) => setValue(e.target.value)}
+        onChange={(e) => {
+          setValue(e.target.value);
+          onType();
+        }}
         placeholder={`ChatGPT 결과 전체 붙여넣기\n(=== 구분선 포함)`}
         style={{ fontSize: 12, minHeight: 120, marginBottom: 10 }}
       />
 
-      {parsed.length > 0 && (
+      {!part && (
+        <div className="alert-error" style={{ marginBottom: 8 }}>
+          저장할 챕터가 선택되지 않았어요. 챕터를 다시 선택해 주세요
+        </div>
+      )}
+
+      {part && parsed.length > 0 && (
         <div style={{ marginBottom: 12 }}>
           {!countMatch && (
-            <div
-              style={{
-                fontSize: 11,
-                color: 'var(--crimson)',
-                marginBottom: 8,
-                padding: '6px 10px',
-                background: '#fff5f5',
-                border: '1px solid #fcc',
-              }}
-            >
+            <div className="alert-error" style={{ marginBottom: 8 }}>
               ⚠ 분할된 항목 {parsed.length}개 / DQ {dqs.length}개 — 수가 맞지
               않아요
             </div>
@@ -686,7 +901,7 @@ export function SaveCompositionBox({
                     fontSize: 11,
                     lineHeight: 1.5,
                     color: 'var(--ink-soft)',
-                    background: parsed[i] ? 'rgba(74,103,65,0.06)' : 'white',
+                    background: parsed[i] ? 'var(--sage-tint)' : 'white',
                     border: '1px solid',
                     borderColor: parsed[i] ? 'var(--sage)' : 'var(--border)',
                     maxHeight: 56,
@@ -706,45 +921,100 @@ export function SaveCompositionBox({
         </div>
       )}
 
+      {saveError && (
+        <div className="alert-error" style={{ marginBottom: 8 }}>
+          {saveError}
+        </div>
+      )}
+
       {parsed.length > 0 && (
         <button
           type="button"
-          className="btn-primary"
+          className="btn-primary btn-sm"
           onClick={handleSaveAll}
-          disabled={!countMatch || saved}
+          disabled={!countMatch || saved || saving}
           style={{
-            fontSize: 12,
-            padding: '7px 16px',
             display: 'flex',
             alignItems: 'center',
             gap: 6,
           }}
         >
-          <SaveButton saved={saved} />
+          <SaveButton saved={saved} saving={saving} />
         </button>
       )}
     </div>
   );
 }
 
+const NO_TARGET_MESSAGE =
+  '저장할 캐릭터가 선택되지 않았어요. 캐릭터를 다시 선택해 주세요 (없으면 ⓪-0에서 등록)';
+
+// 고른 항목이 없어졌을 때 선택칸이 "선택 안 됨"을 보여 주는 자리.
+export function ReselectOption() {
+  return (
+    <option value="" disabled>
+      — 다시 선택해 주세요 —
+    </option>
+  );
+}
+
 // ⓪-1 캐릭터 정보 결과 저장
-export function SaveCharInfoBox({ novel }: { novel: Novel }) {
-  const { updateCharacter } = useStore();
-  const [charName, setCharName] = useState(novel.characters[0]?.name ?? '');
+export function SaveCharInfoBox({
+  novel,
+  pinRef,
+}: {
+  novel: Novel;
+  // 위 프롬프트를 복사할 때 저장 대상을 정할 수 있게 함수를 넘겨 둔다. 인자는 그
+  // 프롬프트에 담긴 캐릭터 이름이다.
+  pinRef: React.RefObject<(ticked: string[]) => void>;
+}) {
+  const { updateCharacter, manualPins, setManualPin } = useStore();
+  const pin = manualPins.charInfo;
+  const setPin = (next: React.SetStateAction<InfoTarget>) =>
+    setManualPin('charInfo', next);
+  const target = effectiveInfoTarget(novel.characters, pin.name, (c) => c.name);
+  const charName = target?.name ?? '';
   const [value, setValue] = useState('');
+  pinRef.current = (ticked) =>
+    setPin((current) =>
+      infoTargetOnPromptUse(current, ticked, value.trim() !== '')
+    );
   const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   if (novel.characters.length === 0) return null;
 
-  const handleSave = () => {
-    if (!value.trim()) return;
+  const handleSave = async () => {
+    if (!value.trim() || saving) return;
+    const submitted = value;
+    const submittedPin = pin;
     const char = novel.characters.find((c) => c.name === charName);
-    if (char) updateCharacter(novel.id, char.id, { info: value.trim() });
-    setSaved(true);
-    setTimeout(() => {
-      setSaved(false);
-      setValue('');
-    }, 1500);
+    if (!char) {
+      setSaveError(
+        pin.name ? NO_TARGET_MESSAGE : '저장할 캐릭터를 선택해 주세요'
+      );
+      return;
+    }
+    setSaving(true);
+    setSaveError('');
+    try {
+      await updateCharacter(novel.id, char.id, { info: value.trim() });
+      setSaved(true);
+      setTimeout(() => {
+        setSaved(false);
+        // 다음 결과가 방금 저장한 캐릭터를 덮어쓰지 않도록 대상을 비운다. 그 사이
+        // 직접 고른 것이 있으면 둔다.
+        setPin((current) =>
+          current === submittedPin ? NO_INFO_TARGET : current
+        );
+        setValue((current) => (current === submitted ? '' : current));
+      }, 1500);
+    } catch (e) {
+      setSaveError(describeSaveError(e));
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -752,10 +1022,22 @@ export function SaveCharInfoBox({ novel }: { novel: Novel }) {
       <div style={saveLabelStyle}>캐릭터 정보 저장</div>
       <select
         value={charName}
-        onChange={(e) => setCharName(e.target.value)}
+        onChange={(e) => {
+          const name = e.target.value;
+          setPin((current) => ({ ...current, name, byUser: true }));
+          setSaveError('');
+        }}
         className="input-field"
         style={{ fontSize: 12, marginBottom: 8 }}
       >
+        {!target &&
+          (pin.name ? (
+            <ReselectOption />
+          ) : (
+            <option value="" disabled>
+              — 저장할 캐릭터를 선택해 주세요 —
+            </option>
+          ))}
         {novel.characters.map((c) => (
           <option key={c.id} value={c.name}>
             {c.name}
@@ -765,25 +1047,35 @@ export function SaveCharInfoBox({ novel }: { novel: Novel }) {
       <textarea
         className="input-field"
         value={value}
-        onChange={(e) => setValue(e.target.value)}
+        onChange={(e) => {
+          setValue(e.target.value);
+          // 캐릭터가 한 명뿐이라 정해진 대상은 고정해 둔다(그 캐릭터가 지워졌을 때
+          // 다른 캐릭터로 옮겨 가지 않게).
+          if (!pin.name && charName) {
+            setPin((current) => ({ ...current, name: charName }));
+          }
+        }}
         placeholder="ChatGPT에서 생성된 캐릭터 정보를 붙여넣기"
         style={{ fontSize: 12, minHeight: 80, marginBottom: 8 }}
       />
       <button
         type="button"
-        className="btn-primary"
+        className="btn-primary btn-sm"
         onClick={handleSave}
-        disabled={!value.trim()}
+        disabled={!value.trim() || saved || saving}
         style={{
-          fontSize: 12,
-          padding: '7px 16px',
           display: 'flex',
           alignItems: 'center',
           gap: 6,
         }}
       >
-        <SaveButton saved={saved} />
+        <SaveButton saved={saved} saving={saving} />
       </button>
+      {saveError && (
+        <div className="alert-error" style={{ marginTop: 8 }}>
+          {saveError}
+        </div>
+      )}
     </div>
   );
 }
@@ -792,23 +1084,40 @@ export function SaveCharInfoBox({ novel }: { novel: Novel }) {
 export function SaveCharPromptBox({
   novel,
   charName,
+  onType,
 }: {
   novel: Novel;
   charName: string;
+  onType: () => void;
 }) {
   const { updateCharacter } = useStore();
   const [value, setValue] = useState('');
   const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
-  const handleSave = () => {
-    if (!value.trim()) return;
+  const handleSave = async () => {
+    if (!value.trim() || saving) return;
+    const submitted = value;
     const char = novel.characters.find((c) => c.name === charName);
-    if (char) updateCharacter(novel.id, char.id, { textPrompt: value.trim() });
-    setSaved(true);
-    setTimeout(() => {
-      setSaved(false);
-      setValue('');
-    }, 1500);
+    if (!char) {
+      setSaveError(NO_TARGET_MESSAGE);
+      return;
+    }
+    setSaving(true);
+    setSaveError('');
+    try {
+      await updateCharacter(novel.id, char.id, { textPrompt: value.trim() });
+      setSaved(true);
+      setTimeout(() => {
+        setSaved(false);
+        setValue((current) => (current === submitted ? '' : current));
+      }, 1500);
+    } catch (e) {
+      setSaveError(describeSaveError(e));
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -817,25 +1126,31 @@ export function SaveCharPromptBox({
       <textarea
         className="input-field"
         value={value}
-        onChange={(e) => setValue(e.target.value)}
+        onChange={(e) => {
+          setValue(e.target.value);
+          onType();
+        }}
         placeholder="ChatGPT에서 생성된 캐릭터 프롬프트를 붙여넣기"
         style={{ fontSize: 12, minHeight: 80, marginBottom: 8 }}
       />
       <button
         type="button"
-        className="btn-primary"
+        className="btn-primary btn-sm"
         onClick={handleSave}
-        disabled={!value.trim()}
+        disabled={!value.trim() || saving}
         style={{
-          fontSize: 12,
-          padding: '7px 16px',
           display: 'flex',
           alignItems: 'center',
           gap: 6,
         }}
       >
-        <SaveButton saved={saved} />
+        <SaveButton saved={saved} saving={saving} />
       </button>
+      {saveError && (
+        <div className="alert-error" style={{ marginTop: 8 }}>
+          {saveError}
+        </div>
+      )}
     </div>
   );
 }

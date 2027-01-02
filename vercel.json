@@ -1,10 +1,6 @@
 {
   "crons": [
     {
-      "path": "/api/cleanup-scene-images",
-      "schedule": "0 3 1 * *"
-    },
-    {
       "path": "/api/cleanup-grammar",
       "schedule": "0 3 * * *"
     }

@@ -1,6 +1,6 @@
 'use client';
 import { Menu, Settings } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import GrammarPanel from '@/components/GrammarPanel/GrammarPanel';
 import HistoryPanel from '@/components/HistoryPanel';
 import ManualPanel from '@/components/ManualPanel/ManualPanel';
@@ -8,17 +8,51 @@ import SettingsModal from '@/components/SettingsModal';
 import SetupPanel from '@/components/SetupPanel';
 import Sidebar from '@/components/Sidebar';
 import WorkPanel from '@/components/WorkPanel';
+import { hasDetail } from '@/lib/novel-assemble';
 import { useStore } from '@/lib/store';
 
 type Tab = 'work' | 'manual' | 'history' | 'grammar';
 
+const TAB_IDS: Tab[] = ['manual', 'work', 'history', 'grammar'];
+
+function readTabFromUrl(): Tab | null {
+  const v = new URLSearchParams(window.location.search).get('tab');
+  return TAB_IDS.find((id) => id === v) ?? null;
+}
+
 export default function Home() {
-  const { activeNovelId, novels } = useStore();
+  const {
+    activeNovelId,
+    novels,
+    novelStatus,
+    listStatus,
+    lostSaveError,
+    clearLostSaveError,
+  } = useStore();
   const [tab, setTab] = useState<Tab>('manual');
+  // URL ?tab= 과 동기화 (새로고침·공유·뒤로가기 지원)
+  useEffect(() => {
+    const sync = () => setTab(readTabFromUrl() ?? 'manual');
+    sync();
+    window.addEventListener('popstate', sync);
+    return () => window.removeEventListener('popstate', sync);
+  }, []);
+
+  const changeTab = (next: Tab) => {
+    setTab(next);
+    const url = new URL(window.location.href);
+    url.searchParams.set('tab', next);
+    // 단계 파라미터는 Manual Mode 전용이므로 탭 전환 시 제거
+    url.searchParams.delete('step');
+    url.searchParams.delete('sub');
+    window.history.pushState(null, '', url);
+  };
+
   const [showSettings, setShowSettings] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const novel = novels.find((n) => n.id === activeNovelId);
+  const status = novel ? novelStatus[novel.id] : undefined;
   const isSetup = false;
 
   // Grammar는 소설과 무관하므로 소설을 고르지 않아도 항상 쓸 수 있다.
@@ -32,7 +66,8 @@ export default function Home() {
     label: 'Grammar',
   };
   const TABS = novel ? [...NOVEL_TABS, GRAMMAR_TAB] : [GRAMMAR_TAB];
-  const activeTab: Tab = TABS.some((t) => t.id === tab) ? tab : 'grammar';
+  // 소설이 없을 때 Grammar가 아닌 탭이면 아래 main에서 EmptyState를 보여준다.
+  const activeTab: Tab = tab;
 
   return (
     <div style={{ display: 'flex', height: '100vh', overflow: 'hidden' }}>
@@ -87,7 +122,7 @@ export default function Home() {
                 <button
                   type="button"
                   key={t.id}
-                  onClick={() => setTab(t.id)}
+                  onClick={() => changeTab(t.id)}
                   style={{
                     background: 'none',
                     border: 'none',
@@ -139,10 +174,40 @@ export default function Home() {
         </header>
 
         <main style={{ flex: 1, overflow: 'auto', padding: 28 }}>
+          {status === 'stale' && activeTab !== 'grammar' && (
+            <div className="alert-error" style={{ marginBottom: 16 }}>
+              최신 내용을 받지 못해 저장할 수 없어요. 새로고침해 주세요
+            </div>
+          )}
+          {listStatus === 'error' && activeTab !== 'grammar' && (
+            <div className="alert-error" style={{ marginBottom: 16 }}>
+              소설 목록을 불러오지 못했어요. 새로고침해 주세요
+            </div>
+          )}
+          {lostSaveError && (
+            <div className="alert-error" style={{ marginBottom: 16 }}>
+              {lostSaveError}{' '}
+              <button type="button" onClick={clearLostSaveError}>
+                닫기
+              </button>
+            </div>
+          )}
           {activeTab === 'grammar' ? (
             <GrammarPanel />
           ) : !novel ? (
-            <EmptyState />
+            listStatus === 'ready' ? (
+              <EmptyState />
+            ) : listStatus === 'loading' ? (
+              <p style={{ textAlign: 'center', opacity: 0.6 }}>
+                소설을 불러오는 중…
+              </p>
+            ) : null
+          ) : !hasDetail(status) ? (
+            <p style={{ textAlign: 'center', opacity: 0.6 }}>
+              {status === 'error'
+                ? '소설을 불러오지 못했어요. 새로고침해 주세요'
+                : '소설을 불러오는 중…'}
+            </p>
           ) : isSetup ? (
             <SetupPanel novel={novel} />
           ) : activeTab === 'work' ? (

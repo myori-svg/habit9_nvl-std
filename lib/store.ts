@@ -1,3 +1,4 @@
+import type { SetStateAction } from 'react';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type {
@@ -6,28 +7,73 @@ import type {
   GrammarJob,
   HistoryEntry,
   Novel,
+  SceneSlot,
 } from '@/types';
 import {
-  deleteNovel as fbDeleteNovel,
-  deleteParts as fbDeleteParts,
   deletePromptTemplate as fbDeletePromptTemplate,
   savePromptTemplate as fbSavePromptTemplate,
   stopAutoRun as fbStopAutoRun,
   stopGrammarRun as fbStopGrammarRun,
-  saveCharacterImage,
-  saveNovel,
   subscribeGrammarJobs,
-  subscribeNovels,
   subscribePromptTemplates,
 } from './firestore';
+import {
+  hasDetail,
+  type NovelStatus,
+  type NovelSubscription,
+} from './novel-assemble';
+import {
+  applyAddPartsLocal,
+  applyCharacterChangesLocal,
+  applySetPartDQsLocal,
+  applyUpdateDQLocal,
+  type CharacterChanges,
+  type NovelMetaPatch,
+} from './novel-mutations';
+import { createNovelPersister } from './novel-persist';
+import { novelRepo } from './novel-repo';
+import { selectScenePatch } from './novel-tx';
+import {
+  connectNovels,
+  followSelection,
+  type ListStatus,
+} from './novel-wiring';
 import { type PromptTemplateKey, validatePromptTemplate } from './prompts';
+import {
+  type ManualPins,
+  NO_MANUAL_PINS,
+  restoreSelection,
+  selectionAfterDelete,
+} from './selection';
+
+const persister = createNovelPersister(
+  () => useStore.getState(),
+  (update) => useStore.setState((s) => ({ novels: update(s.novels) })),
+  (lostSaveError) => useStore.setState({ lostSaveError })
+);
+const persistWrite = persister.persist;
+
+let subscription: NovelSubscription | null = null;
 
 interface AppStore {
   novels: Novel[];
+  // 상세를 다 갖고 있지 않은 소설만 담는다(lib/novel-assemble.ts). 그런 소설의
+  // characters·parts는 비어 있어도 "없음"이 아니다.
+  novelStatus: Record<string, NovelStatus>;
+  // 그런 소설의 챕터 수.
+  partCounts: Record<string, number>;
+  // 소설 목록을 받았는지.
+  listStatus: ListStatus;
+  // 화면이 사라진 뒤 실패한 저장의 안내.
+  lostSaveError: string;
+  clearLostSaveError: () => void;
+  // 여러 번 나눠 저장하는 작업의 시작. 돌려받은 함수에 실패를 알린다.
+  watchSave: (novelId: string) => (error: unknown) => void;
   activeNovelId: string | null;
   setActiveNovel: (id: string) => void;
   addNovel: (novel: Novel) => Promise<void>;
-  updateNovel: (id: string, data: Partial<Novel>) => Promise<void>;
+  // 제목·요약·스타일 프롬프트 같은 최상위 스칼라 필드만 필드 단위로 저장한다.
+  updateNovel: (id: string, data: NovelMetaPatch) => Promise<void>;
   addStyleRefImage: (novelId: string, base64: string, mime: string) => void;
   removeStyleRefImage: (novelId: string, imageId: string) => void;
   replaceStyleRefImage: (
@@ -43,6 +89,16 @@ interface AppStore {
     charId: string,
     data: Partial<Character>
   ) => Promise<void>;
+  // 여러 캐릭터의 필드 수정과 새 캐릭터 추가를 한 번의 트랜잭션으로 저장한다.
+  changeCharacters: (
+    novelId: string,
+    changes: CharacterChanges
+  ) => Promise<void>;
+  // 설정 자동 생성 결과로 챕터·캐릭터를 통째로 교체한다.
+  replaceSetupResult: (
+    novelId: string,
+    result: { parts: Novel['parts']; characters: Character[] }
+  ) => Promise<void>;
   saveCharImage: (
     novelId: string,
     charId: string,
@@ -55,6 +111,14 @@ interface AppStore {
     partId: string,
     dqId: string,
     data: Partial<DiscussionQuestion>
+  ) => Promise<void>;
+  // 보관한 장면 사진을 다시 쓴다.
+  selectSceneVersion: (
+    novelId: string,
+    partId: string,
+    dqId: string,
+    slot: SceneSlot,
+    url: string
   ) => Promise<void>;
   setPartDQs: (
     novelId: string,
@@ -80,6 +144,13 @@ interface AppStore {
   ) => Promise<void>;
   resetPromptTemplate: (key: PromptTemplateKey) => Promise<void>;
 
+  // Manual Mode의 저장 대상 선택. localStorage에는 남기지 않는다(partialize 제외).
+  manualPins: ManualPins;
+  setManualPin: <K extends keyof ManualPins>(
+    key: K,
+    next: SetStateAction<ManualPins[K]>
+  ) => void;
+
   grammarJobs: GrammarJob[];
   stopGrammarRun: (jobId: string) => Promise<void>;
 
@@ -94,33 +165,51 @@ export const useStore = create<AppStore>()(
   persist(
     (set, get) => ({
       novels: [],
+      novelStatus: {},
+      partCounts: {},
+      listStatus: 'loading',
+      lostSaveError: '',
+      clearLostSaveError: () => set({ lostSaveError: '' }),
+      watchSave: (novelId) => persister.watch(novelId),
       activeNovelId: null,
 
       setActiveNovel: (id) => set({ activeNovelId: id }),
 
-      // 쓰기만 하고 로컬 state는 subscribe가 알아서 반영
+      // 쓰기만 하고 로컬 state는 subscribe가 알아서 반영. 새 소설 문서를 만드는
+      // 유일한 전체 쓰기다.
       addNovel: async (novel) => {
+        const previousId = get().activeNovelId;
         set({ activeNovelId: novel.id });
-        await saveNovel(novel);
+        try {
+          await novelRepo.create(novel);
+        } catch (e) {
+          // 만들어지지 않은 소설을 가리키지 않도록 선택을 되돌린다(그 사이 사용자가
+          // 다른 소설을 골랐으면 그대로 둔다).
+          console.error('[store] 소설 생성 실패', novel.id, e);
+          set((s) => ({
+            activeNovelId: restoreSelection(
+              s.activeNovelId,
+              novel.id,
+              previousId
+            ),
+          }));
+          throw e;
+        }
       },
 
-      // novel 문서 전체를 saveNovel(setDoc)로 덮어쓰는 함수들은, 쓰기 직후
-      // onSnapshot echo가 로컬 state에 반영되기 전에 다음 호출이 get().novels를
-      // 다시 읽으면 stale한 novel을 기준으로 재저장해 직전 변경을 덮어써버린다
-      // (여러 캐릭터를 순차 자동생성할 때 앞 캐릭터 저장분이 유실되는 원인이었음).
-      // 그래서 saveNovel 호출 전에 로컬 state도 optimistic하게 먼저 갱신한다.
+      // 이 아래 변경 함수들은 화면 state(get().novels)를 저장 기준으로 쓰지 않는다.
+      // 화면은 낙관적으로 먼저 고치되(UI 반응성), 저장은 novel-repo가 서버의 최신
+      // 문서를 다시 읽어 바뀐 부분만 반영한다. 그래서 연달아 호출해도 앞 변경이
+      // 사라지지 않고, 서버가 방금 쓴 장면 이미지·autoRun도 덮어쓰지 않는다.
       updateNovel: async (id, data) => {
-        const novel = get().novels.find((n) => n.id === id);
-        if (!novel) return;
-        const updated = { ...novel, ...data };
-        set((s) => ({
-          novels: s.novels.map((n) => (n.id === id ? updated : n)),
-        }));
-        await saveNovel(updated);
+        await persistWrite(id, () => novelRepo.updateMeta(id, data), {
+          apply: (n) => ({ ...n, ...data }),
+          written: (r) => r,
+        });
       },
 
       // styleRefImages는 Firestore에 저장되지 않는 in-memory 전용 필드라
-      // saveNovel을 거치지 않고 로컬 state만 직접 갱신한다 (그러지 않으면 다음
+      // 저장 경로(novel-repo)를 거치지 않고 로컬 state만 직접 갱신한다 (그러지 않으면 다음
       // onSnapshot에서 바로 사라짐)
       addStyleRefImage: (novelId, base64, mime) =>
         set((s) => ({
@@ -167,117 +256,137 @@ export const useStore = create<AppStore>()(
         })),
 
       deleteNovel: async (id) => {
-        const fallbackId = get().novels.find((n) => n.id !== id)?.id ?? null;
+        const previousId = get().activeNovelId;
+        const fallbackId = selectionAfterDelete(get().novels, previousId, id);
+        const keep = persister.removing(id);
         set({ activeNovelId: fallbackId });
-        await fbDeleteNovel(id);
+        try {
+          await novelRepo.remove(id);
+        } catch (e) {
+          keep();
+          console.error('[store] 소설 삭제 실패', id, e);
+          set((s) => ({
+            activeNovelId: restoreSelection(
+              s.activeNovelId,
+              fallbackId,
+              previousId
+            ),
+          }));
+          throw e;
+        }
       },
 
       updateCharacter: async (novelId, charId, data) => {
-        const novel = get().novels.find((n) => n.id === novelId);
-        if (!novel) return;
-        const updated = {
-          ...novel,
-          characters: novel.characters.map((c) =>
-            c.id === charId ? { ...c, ...data } : c
-          ),
-        };
-        set((s) => ({
-          novels: s.novels.map((n) => (n.id === novelId ? updated : n)),
-        }));
-        await saveNovel(updated);
+        await get().changeCharacters(novelId, { patches: { [charId]: data } });
+      },
+
+      changeCharacters: async (novelId, changes) => {
+        await persistWrite(
+          novelId,
+          () => novelRepo.changeCharacters(novelId, changes),
+          {
+            written: (r) => r,
+            apply: (n) => ({
+              ...n,
+              characters: applyCharacterChangesLocal(n.characters, changes),
+            }),
+          }
+        );
+      },
+
+      replaceSetupResult: async (novelId, result) => {
+        await persistWrite(
+          novelId,
+          () => novelRepo.replaceSetupResult(novelId, result),
+          { apply: (n) => ({ ...n, ...result }), written: (r) => r }
+        );
       },
 
       saveCharImage: async (novelId, charId, base64, mime) => {
-        const novel = get().novels.find((n) => n.id === novelId);
-        if (!novel) return '';
+        if (!get().novels.some((n) => n.id === novelId)) return '';
         // 저장소 업로드가 실패해도 이번 세션에서는 이 이미지를 참조 이미지로
         // 쓸 수 있도록 in-memory에 먼저 반영한다.
-        set((s) => ({
-          novels: s.novels.map((n) =>
-            n.id !== novelId
-              ? n
-              : {
-                  ...n,
-                  characters: n.characters.map((c) =>
-                    c.id === charId
-                      ? { ...c, imageBase64: base64, imageMime: mime }
-                      : c
-                  ),
-                }
-          ),
-        }));
-        const url = await saveCharacterImage(novel, charId, base64, mime);
+        const setLocal = (patch: Partial<Character>) =>
+          set((s) => ({
+            novels: s.novels.map((n) =>
+              n.id !== novelId
+                ? n
+                : {
+                    ...n,
+                    characters: applyCharacterChangesLocal(n.characters, {
+                      patches: { [charId]: patch },
+                    }),
+                  }
+            ),
+          }));
+        setLocal({ imageBase64: base64, imageMime: mime });
+        // 업로드 후 서버 최신 캐릭터에 imageUrl만 반영한다(다른 필드·캐릭터는 그대로).
+        // 실패해도 위에서 먼저 반영한 in-memory 이미지는 되돌리지 않는다.
+        const url = await persistWrite(
+          novelId,
+          () => novelRepo.saveCharacterImage(novelId, charId, base64, mime),
+          { revert: false }
+        );
         // imageBase64는 in-memory에만 저장 (Firebase엔 URL만)
-        set((s) => ({
-          novels: s.novels.map((n) =>
-            n.id !== novelId
-              ? n
-              : {
-                  ...n,
-                  characters: n.characters.map((c) =>
-                    c.id === charId
-                      ? {
-                          ...c,
-                          imageUrl: url,
-                          imageBase64: base64,
-                          imageMime: mime,
-                        }
-                      : c
-                  ),
-                }
-          ),
-        }));
+        setLocal({ imageUrl: url, imageBase64: base64, imageMime: mime });
         return url;
       },
 
       updateDQ: async (novelId, partId, dqId, data) => {
-        const novel = get().novels.find((n) => n.id === novelId);
-        if (!novel) return;
-        const updated = {
-          ...novel,
-          parts: novel.parts.map((p) =>
-            p.id !== partId
-              ? p
-              : {
-                  ...p,
-                  discussionQuestions: p.discussionQuestions.map((dq) =>
-                    dq.id === dqId ? { ...dq, ...data } : dq
-                  ),
-                }
-          ),
-        };
-        set((s) => ({
-          novels: s.novels.map((n) => (n.id === novelId ? updated : n)),
-        }));
-        await saveNovel(updated);
+        await persistWrite(
+          novelId,
+          () => novelRepo.updateQuestion(novelId, partId, dqId, data),
+          {
+            written: (r) => r,
+            apply: (n) => ({
+              ...n,
+              parts: applyUpdateDQLocal(n.parts, partId, dqId, data),
+            }),
+          }
+        );
+      },
+
+      selectSceneVersion: async (novelId, partId, dqId, slot, url) => {
+        await persistWrite(
+          novelId,
+          () => novelRepo.selectSceneVersion(novelId, partId, dqId, slot, url),
+          {
+            written: (r) => r,
+            apply: (n) => ({
+              ...n,
+              parts: applyUpdateDQLocal(
+                n.parts,
+                partId,
+                dqId,
+                selectScenePatch(slot, url)
+              ),
+            }),
+          }
+        );
       },
 
       setPartDQs: async (novelId, partId, questions) => {
-        const novel = get().novels.find((n) => n.id === novelId);
-        if (!novel) return [];
+        if (!get().novels.some((n) => n.id === novelId)) return [];
         const newDQs = questions.map((q) => ({
           id: crypto.randomUUID(),
           text: q.text,
           compositionPrompt: q.compositionPrompt ?? '',
         }));
-        const updated = {
-          ...novel,
-          parts: novel.parts.map((p) =>
-            p.id !== partId
-              ? p
-              : { ...p, discussionQuestions: newDQs, autoRun: undefined }
-          ),
-        };
-        set((s) => ({
-          novels: s.novels.map((n) => (n.id === novelId ? updated : n)),
-        }));
-        await saveNovel(updated);
+        await persistWrite(
+          novelId,
+          () => novelRepo.replaceQuestions(novelId, partId, newDQs),
+          {
+            written: (r) => r,
+            apply: (n) => ({
+              ...n,
+              parts: applySetPartDQsLocal(n.parts, partId, newDQs),
+            }),
+          }
+        );
         return newDQs;
       },
 
       addChapterParts: async (novelId, chapters, sourceFileName) => {
-        const novel = get().novels.find((n) => n.id === novelId);
-        if (!novel) return;
         const sourceFileId = crypto.randomUUID();
         const newParts = chapters.map((c) => ({
           id: crypto.randomUUID(),
@@ -287,22 +396,31 @@ export const useStore = create<AppStore>()(
           sourceFileName,
           discussionQuestions: [],
         }));
-        const updated = { ...novel, parts: [...novel.parts, ...newParts] };
-        set((s) => ({
-          novels: s.novels.map((n) => (n.id === novelId ? updated : n)),
-        }));
-        await saveNovel(updated);
+        await persistWrite(
+          novelId,
+          () => novelRepo.addParts(novelId, newParts),
+          {
+            written: (r) => r,
+            apply: (n) => ({
+              ...n,
+              parts: applyAddPartsLocal(n.parts, newParts),
+            }),
+          }
+        );
       },
 
       deleteParts: async (novelId, partIds) => {
-        set((s) => ({
-          novels: s.novels.map((n) =>
-            n.id === novelId
-              ? { ...n, parts: n.parts.filter((p) => !partIds.includes(p.id)) }
-              : n
-          ),
-        }));
-        await fbDeleteParts(novelId, partIds);
+        await persistWrite(
+          novelId,
+          () => novelRepo.deleteParts(novelId, partIds),
+          {
+            written: (r) => r,
+            apply: (n) => ({
+              ...n,
+              parts: n.parts.filter((p) => !partIds.includes(p.id)),
+            }),
+          }
+        );
       },
 
       // 실행 기록은 서버가 쓰는 값이라 로컬 state를 먼저 고치지 않고, 저장 후
@@ -341,6 +459,15 @@ export const useStore = create<AppStore>()(
         await fbDeletePromptTemplate(key);
       },
 
+      manualPins: NO_MANUAL_PINS,
+      setManualPin: (key, next) =>
+        set((s) => ({
+          manualPins: {
+            ...s.manualPins,
+            [key]: typeof next === 'function' ? next(s.manualPins[key]) : next,
+          },
+        })),
+
       // 작업 기록은 서버가 쓰는 값이라 로컬 state를 먼저 고치지 않고, 저장 후
       // 구독으로 들어오는 갱신을 그대로 따른다.
       grammarJobs: [],
@@ -361,7 +488,18 @@ export const useStore = create<AppStore>()(
         if (existing) existing();
         if (existingPrompt) existingPrompt();
         if (existingGrammar) existingGrammar();
-        const unsub = subscribeNovels((novels) => set({ novels }));
+        set({ listStatus: 'loading' });
+        subscription = connectNovels(
+          novelRepo.subscribe,
+          get().activeNovelId,
+          (state, listStatus) =>
+            set((s) => ({
+              ...persister.snapshot(state, s.novels),
+              listStatus,
+            })),
+          () => set({ listStatus: 'error' })
+        );
+        const unsub = subscription.stop;
         const promptUnsub = subscribePromptTemplates((promptTemplates) =>
           set({ promptTemplates })
         );
@@ -379,7 +517,15 @@ export const useStore = create<AppStore>()(
         const { unsubscribe, promptUnsubscribe, grammarUnsubscribe } = get();
         if (unsubscribe) {
           unsubscribe();
-          set({ unsubscribe: null });
+          subscription = null;
+          // 상세가 없는 자리표시 소설은 status를 비우면 완성본처럼 보이므로 함께 버린다.
+          set((s) => ({
+            unsubscribe: null,
+            novels: s.novels.filter((n) => hasDetail(s.novelStatus[n.id])),
+            novelStatus: {},
+            partCounts: {},
+          }));
+          persister.reset();
         }
         if (promptUnsubscribe) {
           promptUnsubscribe();
@@ -393,36 +539,66 @@ export const useStore = create<AppStore>()(
     }),
     {
       name: 'novel-studio-v2',
+      // 1: v2 구조(SA-06 S2) 이전의 캐시에는 옮기기 전 소설이 남아 있을 수 있어
+      // 소설만 버린다(선택·기록은 유지). 첫 스냅샷이 다시 채운다.
+      version: 1,
+      migrate: (persisted) => ({
+        // history는 값을 읽지 않고 그대로 넘긴다(never[]는 타입만 맞춘다).
+        ...(persisted as { activeNovelId: string | null; history: never[] }),
+        novels: [],
+      }),
+      // SSR 렌더와 첫 클라이언트 렌더를 맞추기 위해 localStorage 복원은 마운트 후에 한다.
+      // (FirebaseSyncProvider에서 rehydrate 호출)
+      skipHydration: true,
       partialize: (state) => ({
         activeNovelId: state.activeNovelId,
         history: state.history.map((h) => ({ ...h, imageBase64: undefined })),
-        novels: state.novels.map((n) => ({
-          ...n,
-          styleRefImages: undefined,
-          characters: n.characters.map((c) => ({
-            ...c,
-            imageBase64: undefined,
-            imageMime: undefined,
-          })),
-          parts: n.parts.map((p) => ({
-            ...p,
-            autoRun: undefined,
-            discussionQuestions: p.discussionQuestions.map((dq) => ({
-              ...dq,
-              sceneImage: undefined,
-              sceneMime: undefined,
-              sceneImages: dq.sceneImages
-                ? Object.fromEntries(
-                    Object.entries(dq.sceneImages).map(([slot, img]) => [
-                      slot,
-                      { url: img?.url },
-                    ])
-                  )
-                : undefined,
+        novels: state.novels
+          .filter((n) => persister.cacheable(n.id, state.novelStatus[n.id]))
+          .map((n) => ({
+            ...n,
+            styleRefImages: undefined,
+            // 서버 시각(Timestamp)은 JSON으로 저장하면 일반 객체가 되고, 캐시에서 쓸
+            // 일도 없어 남기지 않는다. 첫 스냅샷이 다시 채운다.
+            updatedAt: undefined,
+            characters: n.characters.map((c) => ({
+              ...c,
+              imageBase64: undefined,
+              imageMime: undefined,
+            })),
+            parts: n.parts.map((p) => ({
+              ...p,
+              autoRun: undefined,
+              discussionQuestions: p.discussionQuestions.map((dq) => ({
+                ...dq,
+                sceneImage: undefined,
+                sceneMime: undefined,
+                sceneImages: dq.sceneImages
+                  ? Object.fromEntries(
+                      Object.entries(dq.sceneImages).map(([slot, img]) => [
+                        slot,
+                        { url: img?.url },
+                      ])
+                    )
+                  : undefined,
+              })),
             })),
           })),
-        })),
       }),
     }
   )
 );
+
+// 소설이 바뀌는 모든 경로(선택·생성·삭제)에서 이전 소설의 저장 대상을 비운다.
+useStore.subscribe((state, prev) => {
+  if (state.activeNovelId !== prev.activeNovelId) {
+    useStore.setState({ manualPins: NO_MANUAL_PINS });
+    persister.switched();
+    followSelection(
+      subscription,
+      state.activeNovelId,
+      prev.activeNovelId,
+      typeof window === 'undefined' ? undefined : window
+    );
+  }
+});

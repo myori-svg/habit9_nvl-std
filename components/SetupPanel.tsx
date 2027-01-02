@@ -1,6 +1,7 @@
 'use client';
 import { AlertCircle, CheckCircle, Loader, Play, Upload } from 'lucide-react';
 import { useState } from 'react';
+import { describeSaveError } from '@/lib/save-error';
 import { useStore } from '@/lib/store';
 import { useFileDrop } from '@/lib/useFileDrop';
 import type { Novel } from '@/types';
@@ -38,7 +39,7 @@ const STEP_LABELS: Record<string, string> = {
 };
 
 export default function SetupPanel({ novel }: Props) {
-  const { updateNovel, addStyleRefImage } = useStore();
+  const { updateNovel, replaceSetupResult, addStyleRefImage } = useStore();
   const [summary, setSummary] = useState(novel.summary || '');
   const [stylePrompt, setStylePrompt] = useState(novel.stylePrompt || '');
   const [styleImageBase64, setStyleImageBase64] = useState<string>('');
@@ -79,7 +80,9 @@ export default function SetupPanel({ novel }: Props) {
     setProgress({ step: 'generating-dq', message: 'Starting…' });
 
     // Save summary to novel
-    updateNovel(novel.id, { summary, stylePrompt });
+    updateNovel(novel.id, { summary, stylePrompt }).catch((e) =>
+      setError(describeSaveError(e))
+    );
     if (styleImageBase64 && styleImageMime) {
       addStyleRefImage(novel.id, styleImageBase64, styleImageMime);
     }
@@ -118,10 +121,13 @@ export default function SetupPanel({ novel }: Props) {
           setProgress(data);
 
           if (data.step === 'done' && data.result) {
-            updateNovel(novel.id, {
-              parts: data.result.parts,
-              characters: data.result.characters,
-            });
+            try {
+              await replaceSetupResult(novel.id, data.result);
+            } catch (e) {
+              setError(describeSaveError(e));
+              setRunning(false);
+              return;
+            }
           }
           if (data.step === 'error') {
             setError(data.message);
@@ -312,8 +318,8 @@ export default function SetupPanel({ novel }: Props) {
           {error && (
             <div
               style={{
-                background: '#fff5f5',
-                border: '1px solid #fcc',
+                background: 'var(--danger-bg)',
+                border: '1px solid var(--danger-border)',
                 padding: '10px 14px',
                 fontSize: 13,
                 color: 'var(--crimson)',

@@ -2,6 +2,7 @@
 import { Check, Sparkles, Square } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { downloadBase64File } from '@/lib/download';
+import { NOT_READY_MESSAGE } from '@/lib/novel-persist';
 import {
   buildCharImagePrompt,
   getStyleRef,
@@ -21,7 +22,9 @@ import {
   type AutoGenCharStatus,
   AutoGenStatusList,
   PromptBox,
+  ReselectOption,
   TemplateFallbackNotice,
+  useConfirmPromptChange,
 } from './shared';
 
 const SAVE_TIMEOUT_MS = 45000;
@@ -53,14 +56,27 @@ export default function CharImageStep({
   uploadDone,
   setUploadDone,
 }: Props) {
-  const { saveCharImage, updateCharacter, promptTemplates } = useStore();
+  const {
+    saveCharImage,
+    updateCharacter,
+    promptTemplates,
+    novelStatus,
+    watchSave,
+  } = useStore();
+  const confirmPromptChange = useConfirmPromptChange();
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploadError, setUploadError] = useState('');
-  const charImageDrop = useFileDrop((files) => {
-    const file = files.find((f) => f.type.startsWith('image/'));
-    if (!file) return;
+  // 프롬프트를 복사하거나 파일을 고르면 지금 보이는 캐릭터를 고른 것으로 고정한다.
+  const pinTarget = () =>
+    setCharImageName((current) => current || charImageName);
+  const chooseFile = (file: File) => {
     setImageFile(file);
     setImagePreview(URL.createObjectURL(file));
+    pinTarget();
+  };
+  const charImageDrop = useFileDrop((files) => {
+    const file = files.find((f) => f.type.startsWith('image/'));
+    if (file) chooseFile(file);
   });
 
   const [autoRunning, setAutoRunning] = useState(false);
@@ -87,7 +103,11 @@ export default function CharImageStep({
 
   const selectedChars = novel.characters.filter((c) => selected[c.id]);
 
-  const generateImageForChar = async (char: Character, label: string) => {
+  const generateImageForChar = async (
+    char: Character,
+    label: string,
+    reportLost = watchSave(novel.id)
+  ) => {
     setCharStatus((prev) => ({
       ...prev,
       [char.id]: { state: 'running', message: `${char.name} ${label}` },
@@ -113,7 +133,8 @@ export default function CharImageStep({
       await withTimeout(
         saveCharImage(novel.id, char.id, data.imageBase64, data.imageMime),
         SAVE_TIMEOUT_MS,
-        '이미지 저장'
+        '이미지 저장',
+        '저장이 실패한 게 아니라 늦어지는 것일 수 있어요. 잠시 뒤 새로고침해서 이미지가 보이는지 확인한 다음, 없으면 다시 시도해주세요'
       );
       await updateCharacter(novel.id, char.id, { imageGenerated: true });
       setCharStatus((prev) => ({
@@ -121,6 +142,7 @@ export default function CharImageStep({
         [char.id]: { state: 'done', message: '생성 완료!' },
       }));
     } catch (e) {
+      reportLost(e);
       setCharStatus((prev) => ({
         ...prev,
         [char.id]: { state: 'error', message: String(e) },
@@ -130,10 +152,23 @@ export default function CharImageStep({
 
   const handleAutoGenerate = async () => {
     stopRequested.current = false;
+    // 구독이 끊긴 소설은 낡은 값으로 생성을 시작하지 않는다.
+    if (novelStatus[novel.id]) {
+      setCharStatus(
+        Object.fromEntries(
+          selectedChars.map((c) => [
+            c.id,
+            { state: 'error', message: NOT_READY_MESSAGE },
+          ])
+        )
+      );
+      return;
+    }
     setAutoRunning(true);
     setCharStatus(
       Object.fromEntries(selectedChars.map((c) => [c.id, { state: 'pending' }]))
     );
+    const reportLost = watchSave(novel.id);
     for (const char of selectedChars) {
       if (stopRequested.current) {
         setCharStatus((prev) =>
@@ -143,7 +178,7 @@ export default function CharImageStep({
         );
         continue;
       }
-      await generateImageForChar(char, '생성 중…');
+      await generateImageForChar(char, '생성 중…', reportLost);
     }
     setAutoRunning(false);
   };
@@ -173,6 +208,11 @@ export default function CharImageStep({
 
   const handleImageUpload = () => {
     if (!imageFile) return;
+    const char = novel.characters.find((c) => c.name === charImageName);
+    if (!char) {
+      setUploadError('저장할 캐릭터가 없어요. 캐릭터를 선택해 주세요');
+      return;
+    }
     setUploading(true);
     setUploadError('');
     const reader = new FileReader();
@@ -181,13 +221,15 @@ export default function CharImageStep({
         const result = reader.result as string;
         const [header, base64] = result.split(',');
         const mime = header.match(/:(.*?);/)?.[1] || 'image/jpeg';
-        const char = novel.characters.find((c) => c.name === charImageName);
-        if (char) await saveCharImage(novel.id, char.id, base64, mime);
+        await saveCharImage(novel.id, char.id, base64, mime);
         setUploadDone(true);
         setTimeout(() => {
           setUploadDone(false);
-          setImageFile(null);
-          setImagePreview('');
+          // 그 사이 다른 파일을 골랐으면 남겨 둔다.
+          setImageFile((current) => (current === imageFile ? null : current));
+          setImagePreview((current) =>
+            current === imagePreview ? '' : current
+          );
         }, 1500);
       } catch (e) {
         setUploadError(String(e));
@@ -238,12 +280,10 @@ export default function CharImageStep({
           <div style={{ display: 'flex', gap: 8 }}>
             <button
               type="button"
-              className="btn-primary"
+              className="btn-primary btn-sm"
               onClick={handleAutoGenerate}
               disabled={autoRunning || selectedChars.length === 0}
               style={{
-                fontSize: 12,
-                padding: '7px 16px',
                 display: 'flex',
                 alignItems: 'center',
                 gap: 6,
@@ -259,11 +299,9 @@ export default function CharImageStep({
             {autoRunning && (
               <button
                 type="button"
-                className="btn-ghost"
+                className="btn-ghost btn-sm"
                 onClick={handleStop}
                 style={{
-                  fontSize: 12,
-                  padding: '7px 16px',
                   display: 'flex',
                   alignItems: 'center',
                   gap: 6,
@@ -308,10 +346,15 @@ export default function CharImageStep({
       {novel.characters.length > 0 ? (
         <select
           value={charImageName}
-          onChange={(e) => setCharImageName(e.target.value)}
+          onChange={(e) => {
+            if (confirmPromptChange()) setCharImageName(e.target.value);
+          }}
           className="input-field"
           style={{ fontSize: 12, marginBottom: 16 }}
         >
+          {!novel.characters.some((c) => c.name === charImageName) && (
+            <ReselectOption />
+          )}
           {novel.characters.map((c) => (
             <option key={c.id} value={c.name}>
               {c.name} {hasCharImage(c) ? '✓' : ''}
@@ -338,9 +381,7 @@ export default function CharImageStep({
         style={{ display: 'none' }}
         onChange={(e) => {
           const file = e.target.files?.[0];
-          if (!file) return;
-          setImageFile(file);
-          setImagePreview(URL.createObjectURL(file));
+          if (file) chooseFile(file);
         }}
       />
 
@@ -396,31 +437,21 @@ export default function CharImageStep({
         prompt={charImagePrompt}
         label="ChatGPT에 붙여넣을 프롬프트"
         templateKey="charImage"
+        onUse={pinTarget}
       />
 
       {uploadError && (
-        <div
-          style={{
-            marginBottom: 8,
-            padding: '8px 12px',
-            background: '#fff5f5',
-            border: '1px solid #fcc',
-            fontSize: 12,
-            color: 'var(--crimson)',
-          }}
-        >
+        <div className="alert-error" style={{ marginBottom: 8 }}>
           {uploadError}
         </div>
       )}
 
       <button
         type="button"
-        className="btn-primary"
+        className="btn-primary btn-sm"
         onClick={handleImageUpload}
         disabled={!imageFile || uploading || novel.characters.length === 0}
         style={{
-          fontSize: 12,
-          padding: '7px 16px',
           display: 'flex',
           alignItems: 'center',
           gap: 6,

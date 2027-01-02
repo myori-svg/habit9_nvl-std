@@ -7,10 +7,15 @@ import {
   DQ_OUTPUT_FORMAT_INSTRUCTION,
   resolvePromptTemplate,
 } from '@/lib/prompts';
+import { describeSaveError } from '@/lib/save-error';
 import { useStore } from '@/lib/store';
 import { useFileDrop } from '@/lib/useFileDrop';
 import type { Novel, NovelPart } from '@/types';
-import { PromptBox, TemplateFallbackNotice } from './shared';
+import {
+  PromptBox,
+  TemplateFallbackNotice,
+  useConfirmPromptChange,
+} from './shared';
 
 interface Props {
   novel: Novel;
@@ -52,13 +57,21 @@ export default function DQStep({
   dqCustomSummary,
   setDqCustomSummary,
 }: Props) {
-  const { promptTemplates, addChapterParts, deleteParts, setPartDQs } =
-    useStore();
+  const {
+    promptTemplates,
+    addChapterParts,
+    deleteParts,
+    setPartDQs,
+    watchSave,
+  } = useStore();
+  const confirmPromptChange = useConfirmPromptChange();
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const [dqResult, setDqResult] = useState('');
   const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   const fileGroups = groupPartsBySourceFile(novel.parts);
   const selectedParts = novel.parts.filter((p) => dqChapters.includes(p.id));
@@ -117,22 +130,46 @@ export default function DQStep({
     )
       return;
     const deletedIds = group.parts.map((p) => p.id);
-    await deleteParts(novel.id, deletedIds);
-    setDqChapters((prev) => prev.filter((id) => !deletedIds.includes(id)));
+    setUploadError('');
+    try {
+      await deleteParts(novel.id, deletedIds);
+      setDqChapters((prev) => prev.filter((id) => !deletedIds.includes(id)));
+    } catch (e) {
+      setUploadError(describeSaveError(e));
+    }
   };
 
   const handleSaveDQs = async () => {
-    if (!dqResult.trim() || selectedParts.length === 0) return;
+    if (!dqResult.trim() || selectedParts.length === 0 || saving) return;
+    const submitted = dqResult;
     const questions = splitQuestionBlocks(dqResult).map((text) => ({ text }));
 
-    for (const part of selectedParts) {
-      await setPartDQs(novel.id, part.id, questions);
+    setSaving(true);
+    setSaveError('');
+    let done = 0;
+    const reportLost = watchSave(novel.id);
+    try {
+      for (const part of selectedParts) {
+        try {
+          await setPartDQs(novel.id, part.id, questions);
+          done++;
+        } catch (e) {
+          // 입력은 그대로 두어 다시 시도할 수 있게 한다. 앞 챕터는 이미 저장됐다.
+          reportLost(e);
+          setSaveError(
+            `"${part.label}" 저장에 실패했어요 (앞서 ${done}개 챕터는 저장됨). ${describeSaveError(e)}`
+          );
+          return;
+        }
+      }
+      setSaved(true);
+      setTimeout(() => {
+        setSaved(false);
+        setDqResult((current) => (current === submitted ? '' : current));
+      }, 1500);
+    } finally {
+      setSaving(false);
     }
-    setSaved(true);
-    setTimeout(() => {
-      setSaved(false);
-      setDqResult('');
-    }, 1500);
   };
 
   return (
@@ -177,16 +214,7 @@ export default function DQStep({
           {uploading ? '파싱 중…' : '서머리 파일 업로드 (.docx / .txt)'}
         </button>
         {uploadError && (
-          <div
-            style={{
-              marginTop: 8,
-              padding: '8px 12px',
-              background: '#fff5f5',
-              border: '1px solid #fcc',
-              fontSize: 12,
-              color: 'var(--crimson)',
-            }}
-          >
+          <div className="alert-error" style={{ marginTop: 8 }}>
             {uploadError}
           </div>
         )}
@@ -270,18 +298,19 @@ export default function DQStep({
                 // biome-ignore lint/a11y/useKeyWithClickEvents: internal tool
                 <div
                   key={p.id}
-                  onClick={() =>
+                  onClick={() => {
+                    if (!confirmPromptChange()) return;
                     setDqChapters((prev) =>
                       sel ? prev.filter((x) => x !== p.id) : [...prev, p.id]
-                    )
-                  }
+                    );
+                  }}
                   style={{
                     padding: '5px 12px',
                     border: '1px solid',
                     cursor: 'pointer',
                     fontSize: 12,
                     borderColor: sel ? 'var(--gold)' : 'var(--border)',
-                    background: sel ? 'rgba(201,168,76,0.1)' : 'white',
+                    background: sel ? 'var(--gold-tint-weak)' : 'white',
                     display: 'flex',
                     alignItems: 'center',
                     gap: 5,
@@ -392,18 +421,18 @@ export default function DQStep({
           />
           <button
             type="button"
-            className="btn-primary"
+            className="btn-primary btn-sm"
             onClick={handleSaveDQs}
-            disabled={!dqResult.trim() || saved}
+            disabled={!dqResult.trim() || saved || saving}
             style={{
-              fontSize: 12,
-              padding: '7px 16px',
               display: 'flex',
               alignItems: 'center',
               gap: 6,
             }}
           >
-            {saved ? (
+            {saving ? (
+              '저장 중…'
+            ) : saved ? (
               <>
                 <Check size={12} /> Saved!
               </>
@@ -411,6 +440,11 @@ export default function DQStep({
               '저장'
             )}
           </button>
+          {saveError && (
+            <div className="alert-error" style={{ marginTop: 8 }}>
+              {saveError}
+            </div>
+          )}
         </div>
       )}
     </div>

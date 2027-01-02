@@ -6,14 +6,17 @@
 export function withTimeout<T>(
   promise: Promise<T>,
   ms: number,
-  label: string
+  label: string,
+  // 시간 초과 메시지 끝에 붙는 안내. 기다림을 포기해도 원래 작업이 뒤늦게 끝날 수 있어서
+  // 다시 시도하면 안 되는 호출처는 이를 바꿔 쓴다.
+  advice = '다시 시도해주세요'
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(
       () =>
         reject(
           new Error(
-            `${label} 시간 초과 (${Math.round(ms / 1000)}초) — 다시 시도해주세요`
+            `${label} 시간 초과 (${Math.round(ms / 1000)}초) — ${advice}`
           )
         ),
       ms

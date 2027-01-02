@@ -1,3 +1,5 @@
+import type { Timestamp } from 'firebase/firestore';
+
 export interface StyleRefImage {
   id: string;
   base64: string;
@@ -13,6 +15,13 @@ export interface Novel {
   characters: Character[];
   parts: NovelPart[];
   createdAt: string;
+  // 저장 구조 버전(SA-06). 새 소설은 1로 만든다. 없음(옛 문서)과 1은 똑같이 v1
+  // (문서 1개 + 배열)로 취급하고, 2는 서브컬렉션 구조다. 화면은 이 값을 바꾸지 않는다.
+  schemaVersion?: number;
+  // 마지막 쓰기의 서버 시각(firestore.rules 규칙 0). 읽기 전용 — 읽은 값을 다시 쓰지
+  // 않고, 쓸 때마다 lib/novel-stamp.ts가 새로 넣는다. 도장이 찍히기 전의 옛 문서에는
+  // 없고, 내 쓰기가 서버에 닿기 전의 로컬 스냅샷에서는 null이다.
+  updatedAt?: Timestamp | null;
 }
 
 export interface Character {
@@ -66,6 +75,15 @@ export interface SceneImage {
   requestId?: string;
 }
 
+// 보관한 장면 사진 한 장. prompt·feedback은 이 사진을 만든 요청이고, 처음 자동 생성한
+// 사진에는 없다.
+export interface SceneVersion {
+  url: string;
+  createdAt?: string;
+  prompt?: string;
+  feedback?: string;
+}
+
 export interface DiscussionQuestion {
   id: string;
   text: string;
@@ -73,6 +91,8 @@ export interface DiscussionQuestion {
   // 구도 프롬프트의 3분할(본문/Option A/Option B) 구조를 그대로 따라가는
   // 장면 이미지 슬롯. Auto Mode 파이프라인이 채움.
   sceneImages?: Partial<Record<SceneSlot, SceneImage>>;
+  // 다시 만든 장면의 보관 기록(lib/scene-versions.ts). 오래된 것부터.
+  sceneVersions?: Partial<Record<SceneSlot, SceneVersion[]>>;
   /** @deprecated sceneImages.main으로 대체됨. 기존에 저장된 문서 호환용으로만 남김. */
   sceneImage?: string; // in-memory only
   /** @deprecated sceneImages.main으로 대체됨. */

@@ -30,14 +30,14 @@
 
 |티켓|제목|카테고리|상태|
 |-|-|-|-|
-|[MM-17](active/MM-17.md)|SaveResultBox useStore 패턴 수정|Manual Mode|미구현|
-|[MM-18](active/MM-18.md)|프롬프트 인라인 편집 UI|Manual Mode|미구현|
 |[MM-08](active/MM-08.md)|파이프라인 재설계|Manual Mode|미구현|
 |[MM-21](active/MM-21.md)|출력 형식을 코드가 소유하도록 분리 (DQ·구도)|Manual/Auto Mode|진행 중 (1~4단계 완료)|
 |[SA-05](active/SA-05.md)|캐릭터 이미지 저장소를 Vercel Blob으로 교체|저장·아카이브|진행 중 (실사용 확인 대기)|
 |[AM-04](active/AM-04.md)|자동 모드 스타일 참고 이미지 관리 UI|Auto Mode|진행 중 (UI 완료, 영구 저장 남음)|
 |[AM-05](active/AM-05.md)|자동 모드 장면 이미지 백그라운드 생성 + 영구 저장|Auto Mode|진행 중 (구현 완료, 실사용 확인 대기)|
 |[AM-06](active/AM-06.md)|자동 모드 전체 파이프라인 서버 백그라운드 실행|Auto Mode|진행 중 (구현·로직 검증 완료, 실사용 확인 대기)|
+|[AM-07](active/AM-07.md)|자동 모드 장면 사진 피드백·프롬프트 수정·5장 보관|Auto Mode|진행 중 (구현 완료, 실사용 확인 대기)|
+|[SA-06](active/SA-06.md)|Firestore 저장 구조 개편 (서브컬렉션)|저장·아카이브|진행 중 (전체 이전 완료, S4는 2027-01-09 이후)|
 |[GR-02](active/GR-02.md)|Grammar 탭 — 골든벨 퀴즈 백그라운드 생성|Grammar Studio|진행 중 (구현·로직 검증 완료, 실사용 확인 대기)|
 
 ## 🟢 나중에 (backlog)
@@ -63,6 +63,8 @@
 |티켓|제목|카테고리|
 |-|-|-|
 |[MM-16](done/MM-16.md)|프롬프트 파일 분리|Manual Mode|
+|[MM-17](done/MM-17.md)|SaveResultBox useStore 패턴 수정|Manual Mode|
+|[MM-18](done/MM-18.md)|프롬프트 인라인 편집 UI|Manual Mode|
 |[MM-20](done/MM-20.md)|DQ 프롬프트 챕터 선택 미반영 버그 수정|Manual Mode|
 |[AI-01](done/AI-01.md)|Gemini SDK 마이그레이션 (전체 API 호출 장애 수정)|AI 연동|
 |[UX-01](done/UX-01.md)|사이드바 숨기기 (모바일 반응형)|공통 UX|

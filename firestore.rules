@@ -1,0 +1,181 @@
+// ============================================================================
+// Novel Studio Firestore 보안 규칙 (프로젝트 nvl-std)
+//
+// 콘솔에서 직접 게시한다. 고칠 때는 이 파일과 콘솔을 함께 맞춘다.
+// 로그인 없이 DB를 공유하는 앱이라 읽기·삭제는 열려 있다. 이 규칙은 외부인을 막는
+// 보안 장치가 아니라, 옛 화면·옛 배포가 새 데이터를 덮어쓰는 것을 막는 장치다.
+//
+// ── novels에 적용되는 규칙 ───────────────────────────────────────────────
+//  규칙 0. 소설 문서와 characters·parts·questions 문서를 만들거나 고칠 때는
+//          updatedAt: serverTimestamp()를 함께 써야 한다. 스크립트도 예외가 없다.
+//  규칙 1. 새 소설에는 schemaVersion(1 또는 2)이 있어야 하고, 있던 schemaVersion은
+//          지울 수 없다.
+//  규칙 2. schemaVersion이 2인 소설의 옛 characters·parts 배열은 바꿀 수 없다
+//          (통째로 제거하는 것만 가능).
+//  버전.   1 → 2는 이행 스크립트의 마지막 쓰기로만, 2 → 1은 롤백 스크립트의
+//          쓰기로만 바뀐다. 둘 다 동결된 소설에서만 된다.
+//  동결.   migrating == true인 소설 문서에는 동결 중단, 이행 마지막 쓰기, 롤백
+//          쓰기만 허용한다.
+//
+// ── 규칙이 막지 않는 것 ──────────────────────────────────────────────────
+//  - 삭제, 도장을 찍는 코드가 쓰는 낡은 값.
+//  - 동결 중 하위 컬렉션 쓰기. 막으려면 쓰기마다 소설 문서를 get()으로 읽어야 해서
+//    여러 문서를 한 번에 쓰는 batch가 문서 접근 횟수 제한에 걸릴 수 있다. 앱 코드가
+//    동결을 확인하고, 이행·롤백 스크립트가 하위 문서를 다시 읽어 대조한다.
+//
+// ── 앱을 이전 배포로 되돌릴 때 ───────────────────────────────────────────
+//  버전 2 소설을 scripts/rollback-novel.mjs로 1로 되돌리고 → 이 규칙을 되돌리고 →
+//  배포를 되돌린다. 도장을 모르는 옛 코드는 이 규칙 아래에서 소설을 저장할 수 없다.
+//
+// 주의: 재귀 와일드카드(`/{x=**}`)를 쓰지 않는다. 규칙은 OR로 합쳐지므로 위 제한이
+// 무력화된다. 새 컬렉션은 하나씩 적는다(적지 않은 컬렉션은 읽기·쓰기가 거부된다).
+// ============================================================================
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 규칙 0: 이번 쓰기가 serverTimestamp()로 updatedAt을 찍었다. update의
+    // request.resource.data는 합쳐진 결과라서, 도장을 안 쓴 update에는 예전 시각이
+    // 남아 request.time과 다르다.
+    function isStamped() {
+      return 'updatedAt' in request.resource.data
+        && request.resource.data['updatedAt'] == request.time;
+    }
+
+    // 키 존재 여부. get('schemaVersion', 1)처럼 기본값을 주면 "필드가 사라짐"이
+    // 1로 읽혀 가려지므로 규칙 1은 이 함수로 직접 확인한다.
+    function hasSchemaVersion(data) {
+      return 'schemaVersion' in data
+        && (data['schemaVersion'] == 1 || data['schemaVersion'] == 2);
+    }
+
+    function isV2(data) {
+      return 'schemaVersion' in data && data['schemaVersion'] == 2;
+    }
+
+    // 쓰기로 바뀌는 최상위 키 (update에서만 쓴다)
+    function changedKeys() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    // 옛 필드 하나가 바뀌지 않았거나, 결과에서 통째로 제거됐다.
+    function legacyFieldOk(key) {
+      return !changedKeys().hasAny([key])
+        || !(key in request.resource.data);
+    }
+
+    // 규칙 1 (수정): 기존 문서에 schemaVersion이 있으면 결과에도 있어야 한다.
+    function keepsSchemaVersion() {
+      return !('schemaVersion' in resource.data)
+        || hasSchemaVersion(request.resource.data);
+    }
+
+    // 규칙 2: 결과가 v2이면 characters·parts는 바꿀 수 없다(제거만 가능).
+    function legacyArraysFrozenWhenV2() {
+      return !isV2(request.resource.data)
+        || (legacyFieldOk('characters') && legacyFieldOk('parts'));
+    }
+
+    function isFrozen() {
+      return resource.data.get('migrating', false) == true;
+    }
+
+    function onlyChanges(keys) {
+      return changedKeys().hasOnly(keys);
+    }
+
+    // migrating을 명시적으로 false로 남긴다. 옛 코드의 낡은 setDoc은 migrating 키가
+    // 아예 없으므로 해당하지 않는다.
+    function marksUnfrozen() {
+      return 'migrating' in request.resource.data
+        && request.resource.data['migrating'] == false;
+    }
+
+    // 동결 중단: 동결 표시만 바꾼다.
+    function isFreezeAbort() {
+      return marksUnfrozen()
+        && onlyChanges(['migrating', 'migratingAt', 'migratingRun', 'updatedAt']);
+    }
+
+    // 이행 마지막 쓰기: 동결된 v1을 2로 올리면서 동결 표시를 없앤다.
+    function isFinalMigrationWrite() {
+      return !isV2(resource.data)
+        && isV2(request.resource.data)
+        && !('migrating' in request.resource.data)
+        && onlyChanges(['schemaVersion', 'partCount', 'structureRev',
+                        'migrating', 'migratingAt', 'migratingRun',
+                        'updatedAt']);
+    }
+
+    // 롤백 쓰기: 동결된 v2에서 배열 복원과 schemaVersion: 1, 동결 해제를 한 번에.
+    function isRollbackWrite() {
+      return isV2(resource.data)
+        && 'schemaVersion' in request.resource.data
+        && request.resource.data['schemaVersion'] == 1
+        && 'characters' in request.resource.data
+        && 'parts' in request.resource.data
+        && marksUnfrozen()
+        && onlyChanges(['schemaVersion', 'characters', 'parts', 'partCount',
+                        'structureRev', 'migrating', 'migratingAt',
+                        'migratingRun', 'updatedAt']);
+    }
+
+    // 버전은 위 두 쓰기로만 바뀐다.
+    function versionOk() {
+      return isV2(resource.data) == isV2(request.resource.data)
+        || (isFrozen() && (isFinalMigrationWrite() || isRollbackWrite()));
+    }
+
+    function freezeOk() {
+      return !isFrozen()
+        || isFreezeAbort()
+        || isFinalMigrationWrite()
+        || isRollbackWrite();
+    }
+
+    match /novels/{novelId} {
+      allow read: if true;
+      allow delete: if true;
+
+      // 규칙 0 + 규칙 1 (생성): 도장과 schemaVersion(1 또는 2) 필수. 새 소설은 1.
+      allow create: if isStamped()
+        && hasSchemaVersion(request.resource.data);
+
+      allow update: if isStamped()
+        && keepsSchemaVersion()
+        && legacyArraysFrozenWhenV2()
+        && versionOk()
+        && freezeOk();
+
+      // 하위 컬렉션은 하나씩 적는다(재귀 와일드카드 금지). 생성·수정은 도장 필수.
+      match /characters/{id} {
+        allow read, delete: if true;
+        allow create, update: if isStamped();
+      }
+      match /parts/{partId} {
+        allow read, delete: if true;
+        allow create, update: if isStamped();
+        match /questions/{questionId} {
+          allow read, delete: if true;
+          allow create, update: if isStamped();
+        }
+      }
+      // 아래 둘은 후속 기능용(지금 쓰는 코드 없음).
+      match /sceneVersions/{id} {
+        allow read, write: if true;
+      }
+      match /feedbackBatches/{id} {
+        allow read, write: if true;
+      }
+    }
+
+    // 제한 없이 쓰는 컬렉션.
+    match /promptTemplates/{id} {
+      allow read, write: if true;
+    }
+    match /grammarJobs/{id} {
+      allow read, write: if true;
+    }
+  }
+}

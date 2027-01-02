@@ -8,7 +8,12 @@ import {
 } from '@/lib/prompts';
 import { useStore } from '@/lib/store';
 import type { Novel } from '@/types';
-import { PromptBox, TemplateFallbackNotice } from './shared';
+import {
+  PromptBox,
+  ReselectOption,
+  TemplateFallbackNotice,
+  useConfirmPromptChange,
+} from './shared';
 
 interface Props {
   novel: Novel;
@@ -34,6 +39,7 @@ export default function SceneStep({
   setSceneCharIds,
 }: Props) {
   const { promptTemplates } = useStore();
+  const confirmPromptChange = useConfirmPromptChange();
   const scenePart = novel.parts.find((p) => p.id === scenePartId);
   const selectedChars = novel.characters.filter((c) =>
     sceneCharIds.includes(c.id)
@@ -55,7 +61,12 @@ export default function SceneStep({
     sceneTemplate.template
   );
 
+  // 고르거나 글을 적으면 지금 보이는 챕터를 고른 것으로 고정한다.
+  const pinPart = () => setScenePartId((current) => current || scenePartId);
+
   const handleDQChange = (dqId: string) => {
+    if (!confirmPromptChange()) return;
+    pinPart();
     setSceneDQId(dqId);
     const dq = scenePart?.discussionQuestions.find((d) => d.id === dqId);
     if (dq?.compositionPrompt) {
@@ -72,6 +83,7 @@ export default function SceneStep({
   };
 
   const handleCompositionChange = (text: string) => {
+    pinPart();
     setSceneComposition(text);
     const autoIds = novel.characters
       .filter((c) =>
@@ -90,13 +102,16 @@ export default function SceneStep({
           <select
             value={scenePartId}
             onChange={(e) => {
+              if (!confirmPromptChange()) return;
               setScenePartId(e.target.value);
               setSceneDQId('');
-              setSceneComposition('');
+              // 없어진 챕터를 다시 고르는 것이면 적어 둔 구도는 남긴다.
+              if (scenePartId) setSceneComposition('');
             }}
             className="input-field"
             style={{ flex: 1, fontSize: 12 }}
           >
+            {!scenePart && <ReselectOption />}
             {novel.parts.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.label}
@@ -148,18 +163,19 @@ export default function SceneStep({
                 // biome-ignore lint/a11y/useKeyWithClickEvents: internal tool
                 <div
                   key={c.id}
-                  onClick={() =>
+                  onClick={() => {
+                    if (!confirmPromptChange()) return;
                     setSceneCharIds((prev) =>
                       sel ? prev.filter((x) => x !== c.id) : [...prev, c.id]
-                    )
-                  }
+                    );
+                  }}
                   style={{
                     padding: '5px 12px',
                     border: '1px solid',
                     cursor: 'pointer',
                     fontSize: 12,
                     borderColor: sel ? 'var(--gold)' : 'var(--border)',
-                    background: sel ? 'rgba(201,168,76,0.1)' : 'white',
+                    background: sel ? 'var(--gold-tint-weak)' : 'white',
                     display: 'flex',
                     alignItems: 'center',
                     gap: 5,

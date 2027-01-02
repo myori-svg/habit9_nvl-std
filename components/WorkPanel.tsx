@@ -1,13 +1,22 @@
 'use client';
-import { Download, RefreshCw, Sparkles, Square } from 'lucide-react';
+import { Pencil, RefreshCw, Sparkles, Square } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
   buildSceneWorkItems,
   isAutoRunInProgress,
   isAutoRunStalled,
 } from '@/lib/auto-run';
-import { splitCompositionScenes } from '@/lib/output-format';
-import { pickMentionedCharacters, resolvePromptTemplate } from '@/lib/prompts';
+import { NOT_READY_MESSAGE } from '@/lib/novel-persist';
+import {
+  normalizeCharacterNames,
+  replaceCompositionScene,
+  splitCompositionScenes,
+} from '@/lib/output-format';
+import {
+  mentionsName,
+  pickMentionedCharacters,
+  resolvePromptTemplate,
+} from '@/lib/prompts';
 import type { SceneCharacterInput } from '@/lib/scene-generation';
 import { useStore } from '@/lib/store';
 import type {
@@ -25,6 +34,7 @@ import {
   AutoGenStatusList,
   TemplateFallbackNotice,
 } from './ManualPanel/shared';
+import SceneEditModal from './SceneEditModal';
 import { StyleReferenceCallout } from './StyleReferencePanel';
 
 interface Props {
@@ -159,7 +169,15 @@ function describePipeline(
 }
 
 export default function WorkPanel({ novel }: Props) {
-  const { promptTemplates, stopAutoRun } = useStore();
+  const {
+    promptTemplates,
+    stopAutoRun,
+    novelStatus,
+    updateDQ,
+    selectSceneVersion,
+  } = useStore();
+  // 구독이 끊긴 소설은 낡은 값으로 생성을 시작하지 않는다.
+  const notReady = novelStatus[novel.id] !== undefined;
   const [selectedPartId, setSelectedPartId] = useState<string>(
     novel.parts[0]?.id ?? ''
   );
@@ -175,6 +193,12 @@ export default function WorkPanel({ novel }: Props) {
   const [pendingRegens, setPendingRegens] = useState<
     Record<string, PendingRegen>
   >({});
+
+  // 크게 열어 둔 장면
+  const [openScene, setOpenScene] = useState<{
+    dqId: string;
+    slot: SceneSlot;
+  } | null>(null);
 
   const selectedPart = novel.parts.find((p) => p.id === selectedPartId);
   const autoRun = selectedPart?.autoRun;
@@ -214,6 +238,7 @@ export default function WorkPanel({ novel }: Props) {
     requestError || (autoRun?.status === 'error' ? autoRun.error : '');
 
   const selectPart = (partId: string) => {
+    if (partId === selectedPartId) return;
     setSelectedPartId(partId);
     setItemStatus({});
     setPendingRegens({});
@@ -230,10 +255,11 @@ export default function WorkPanel({ novel }: Props) {
       const [dqId, slot] = key.split(':') as [string, SceneSlot];
       const image = selectedPart?.discussionQuestions.find((d) => d.id === dqId)
         ?.sceneImages?.[slot];
-      if (image?.requestId === pending.requestId && image.url) {
-        resolved[key] = { state: 'done', message: '완료 — 자동 저장됨' };
-      } else if (image?.requestId === pending.requestId && image.error) {
+      // 실패해도 이전 사진의 주소는 남아 있으므로 실패를 먼저 본다.
+      if (image?.requestId === pending.requestId && image.error) {
         resolved[key] = { state: 'error', message: image.error };
+      } else if (image?.requestId === pending.requestId && image.url) {
+        resolved[key] = { state: 'done', message: '완료 — 자동 저장됨' };
       } else if (now - pending.startedAt > SCENE_REGEN_STALE_AFTER_MS) {
         resolved[key] = {
           state: 'error',
@@ -259,8 +285,14 @@ export default function WorkPanel({ novel }: Props) {
     dqId: string,
     dqIndex: number,
     slot: SceneSlot,
-    text: string
+    text: string,
+    // 있으면 새로 그리지 않고 이 사진을 피드백대로 고친다.
+    edit?: { baseImageUrl: string; feedback: string }
   ): Promise<void> => {
+    if (notReady) {
+      setRequestError(NOT_READY_MESSAGE);
+      return;
+    }
     const key = slotKey(dqId, slot);
     const requestId = crypto.randomUUID();
     setItemStatus((prev) => ({
@@ -288,9 +320,15 @@ export default function WorkPanel({ novel }: Props) {
           styleRefImages: novel.styleRefImages,
           stylePrompt: novel.stylePrompt,
           compositionPrompt: text,
-          characters: pickMentionedCharacters(text, novel.characters).map(
-            toSceneCharacterInput
-          ),
+          // 피드백에는 {이름} 표기 없이 이름만 적기 쉬워서 이름이 나오면 함께 보낸다.
+          characters: novel.characters
+            .filter(
+              (c) =>
+                pickMentionedCharacters(text, [c]).length > 0 ||
+                (edit && mentionsName(edit.feedback, c.name))
+            )
+            .map(toSceneCharacterInput),
+          ...edit,
         }),
       });
       const data = await res.json().catch(() => null);
@@ -320,6 +358,10 @@ export default function WorkPanel({ novel }: Props) {
   // 무관하게 서버가 계속하고, 이 화면은 저장된 실행 기록을 구독해서 보여준다.
   const startAutoRun = async (mode: AutoRunMode) => {
     if (!selectedPart) return;
+    if (notReady) {
+      setRequestError(NOT_READY_MESSAGE);
+      return;
+    }
     setStarting(true);
     setRequestError('');
     setItemStatus({});
@@ -384,6 +426,85 @@ export default function WorkPanel({ novel }: Props) {
           : split.optionB;
     if (!text) return;
     generateSceneForSlot(dq.id, dqIndex, slot, text);
+  };
+
+  // 고친 글을 질문에 먼저 저장하고(다음 재생성·이어서 생성에도 쓰이도록) 그 장면
+  // 한 장만 다시 만든다. 저장하지 못하면 던지고 그림도 만들지 않는다.
+  const regenerateWithPrompt = async (
+    dq: DiscussionQuestion,
+    dqIndex: number,
+    slot: SceneSlot,
+    edited: string
+  ) => {
+    if (!selectedPart || busy) return;
+    if (notReady) throw new Error(NOT_READY_MESSAGE);
+    const text = normalizeCharacterNames(
+      edited.trim(),
+      novel.characters.map((c) => c.name)
+    );
+    const compositionPrompt = replaceCompositionScene(
+      dq.compositionPrompt,
+      slot,
+      text
+    );
+    if (compositionPrompt === null)
+      throw new Error(
+        "이대로는 저장할 수 없어요. '---'만 있는 줄이나 'Option A Prompt:' 같은 제목 줄이 있으면 지워주세요."
+      );
+    if (compositionPrompt !== dq.compositionPrompt) {
+      try {
+        await updateDQ(novel.id, selectedPart.id, dq.id, { compositionPrompt });
+      } catch (e) {
+        throw new Error(
+          `저장하지 못해서 사진을 만들지 않았어요 — ${String(e)}`
+        );
+      }
+    }
+    generateSceneForSlot(dq.id, dqIndex, slot, text);
+  };
+
+  const revertScene = async (dqId: string, slot: SceneSlot, url: string) => {
+    if (!selectedPart) return;
+    if (notReady) throw new Error(NOT_READY_MESSAGE);
+    await selectSceneVersion(novel.id, selectedPart.id, dqId, slot, url);
+    setItemStatus(({ [slotKey(dqId, slot)]: _done, ...rest }) => rest);
+  };
+
+  const openIndex =
+    selectedPart?.discussionQuestions.findIndex(
+      (d) => d.id === openScene?.dqId
+    ) ?? -1;
+  const openDq = selectedPart?.discussionQuestions[openIndex];
+
+  const renderSceneModal = (dq: DiscussionQuestion, slot: SceneSlot) => {
+    const prompt = splitCompositionScenes(dq.compositionPrompt)[slot];
+    const status = slotStatus[slotKey(dq.id, slot)];
+    return (
+      <SceneEditModal
+        key={slotKey(dq.id, slot)}
+        title={`Q${openIndex + 1} · ${SLOT_LABELS[slot]}`}
+        dq={dq}
+        slot={slot}
+        prompt={prompt}
+        characters={novel.characters}
+        running={status?.state === 'running'}
+        failure={
+          status?.state === 'error'
+            ? status.message
+            : dq.sceneImages?.[slot]?.error
+        }
+        disabled={busy || notReady}
+        onFeedback={(baseImageUrl, feedback) =>
+          generateSceneForSlot(dq.id, openIndex, slot, prompt, {
+            baseImageUrl,
+            feedback,
+          })
+        }
+        onPrompt={(text) => regenerateWithPrompt(dq, openIndex, slot, text)}
+        onSelect={(url) => revertScene(dq.id, slot, url)}
+        onClose={() => setOpenScene(null)}
+      />
+    );
   };
 
   return (
@@ -545,16 +666,7 @@ export default function WorkPanel({ novel }: Props) {
               </p>
             )}
             {errorMessage && (
-              <div
-                style={{
-                  marginTop: 10,
-                  padding: '8px 12px',
-                  background: '#fff5f5',
-                  border: '1px solid #fcc',
-                  fontSize: 11,
-                  color: 'var(--crimson)',
-                }}
-              >
+              <div className="alert-error" style={{ marginTop: 10 }}>
                 {errorMessage}
               </div>
             )}
@@ -593,12 +705,15 @@ export default function WorkPanel({ novel }: Props) {
                   slotStatus={slotStatus}
                   regenerateDisabled={busy}
                   onRegenerate={(slot) => handleRegenerateSlot(dq, i, slot)}
+                  onOpen={(slot) => setOpenScene({ dqId: dq.id, slot })}
                 />
               ))}
             </div>
           )}
         </>
       )}
+
+      {openScene && openDq && renderSceneModal(openDq, openScene.slot)}
 
       <style>{`@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`}</style>
     </div>
@@ -611,12 +726,14 @@ function DQCard({
   slotStatus,
   regenerateDisabled,
   onRegenerate,
+  onOpen,
 }: {
   index: number;
   dq: DiscussionQuestion;
   slotStatus: Record<string, AutoGenCharStatus>;
   regenerateDisabled: boolean;
   onRegenerate: (slot: SceneSlot) => void;
+  onOpen: (slot: SceneSlot) => void;
 }) {
   const split = splitCompositionScenes(dq.compositionPrompt);
   const slotTexts: Record<SceneSlot, string> = {
@@ -648,11 +765,11 @@ function DQCard({
             <SceneSlotCard
               key={slot}
               slot={slot}
-              text={text}
               image={dq.sceneImages?.[slot]}
               status={slotStatus[slotKey(dq.id, slot)]}
               regenerateDisabled={regenerateDisabled}
               onRegenerate={() => onRegenerate(slot)}
+              onOpen={() => onOpen(slot)}
             />
           );
         })}
@@ -667,13 +784,14 @@ function SceneSlotCard({
   status,
   regenerateDisabled,
   onRegenerate,
+  onOpen,
 }: {
   slot: SceneSlot;
-  text: string;
   image?: SceneImage;
   status?: AutoGenCharStatus;
   regenerateDisabled: boolean;
   onRegenerate: () => void;
+  onOpen: () => void;
 }) {
   const running = status?.state === 'running';
   const imgSrc = image?.url;
@@ -717,36 +835,18 @@ function SceneSlotCard({
               border: '1px solid var(--border)',
             }}
           />
-          <div
+          <button
+            type="button"
+            onClick={onOpen}
+            aria-label={`${SLOT_LABELS[slot]} 사진 크게 보기`}
             style={{
               position: 'absolute',
-              bottom: 6,
-              right: 6,
-              display: 'flex',
-              gap: 4,
+              inset: 0,
+              border: 'none',
+              background: 'none',
+              cursor: 'zoom-in',
             }}
-          >
-            {/* Blob 주소는 다른 도메인이라 download 속성이 안 먹을 수 있어 새
-                탭으로 열어서 직접 저장하게 한다. */}
-            <a
-              href={imgSrc}
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{ ...iconBtnStyle, textDecoration: 'none' }}
-              aria-label="원본 이미지 새 탭에서 열기"
-            >
-              <Download size={11} />
-            </a>
-            <button
-              type="button"
-              onClick={onRegenerate}
-              disabled={regenerateDisabled}
-              style={{ ...iconBtnStyle, ...disabledStyle }}
-              aria-label="재생성"
-            >
-              <RefreshCw size={11} />
-            </button>
-          </div>
+          />
         </div>
       ) : (
         <button
@@ -757,7 +857,7 @@ function SceneSlotCard({
             width: '100%',
             aspectRatio: '16/9',
             border: '1px dashed var(--border)',
-            background: failed ? '#fff5f5' : 'var(--cream)',
+            background: failed ? 'var(--danger-bg)' : 'var(--cream)',
             color: failed ? 'var(--crimson)' : 'var(--ink-soft)',
             fontSize: 11,
             cursor: 'pointer',
@@ -785,20 +885,19 @@ function SceneSlotCard({
           {failureMessage}
         </p>
       )}
+      <button
+        type="button"
+        className="btn-ghost btn-sm"
+        onClick={onOpen}
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 4,
+          marginTop: 6,
+        }}
+      >
+        <Pencil size={10} /> {imgSrc ? '사진 고치기' : '프롬프트 수정'}
+      </button>
     </div>
   );
 }
-
-const iconBtnStyle = {
-  width: 22,
-  height: 22,
-  borderRadius: '50%',
-  background: 'rgba(26,20,16,0.7)',
-  border: 'none',
-  color: 'white',
-  cursor: 'pointer',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  padding: 0,
-} as const;

@@ -104,7 +104,7 @@ export default function GrammarPanel() {
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  background: active ? 'rgba(201,168,76,0.18)' : 'white',
+                  background: active ? 'var(--gold-tint)' : 'white',
                 }}
               >
                 <button
